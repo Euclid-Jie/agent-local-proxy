@@ -1,0 +1,7 @@
+# Secrets & runtime artifacts (never commit)
+naive.json
+naive.exe
+*.log
+*.bak
+__pycache__/
+*.pyc

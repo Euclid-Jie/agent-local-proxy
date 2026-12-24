@@ -1,0 +1,555 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Codex Local Proxy · dev 看板</title>
+  <style>
+    :root {
+      --bg: #f6f7f9;
+      --card: #ffffff;
+      --border: #e2e6ec;
+      --text: #161b22;
+      --muted: #656d76;
+      --ok: #1a7f37;
+      --ok-bg: #dafbe1;
+      --warn: #9a6700;
+      --warn-bg: #fff8c5;
+      --err: #cf222e;
+      --err-bg: #ffebe9;
+      --info: #0969da;
+      --info-bg: #ddf4ff;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 14px;
+      line-height: 1.5;
+    }
+    .wrap {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 20px 18px 40px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+    .title-group h1 {
+      margin: 0;
+      font-size: 19px;
+      font-weight: 600;
+      font-family: var(--mono);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .subtitle {
+      color: var(--muted);
+      font-size: 12.5px;
+      margin-top: 3px;
+      font-family: var(--mono);
+    }
+    .actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    button {
+      font-family: var(--sans);
+      font-size: 13px;
+      padding: 6px 12px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      cursor: pointer;
+    }
+    button:hover { background: #f0f2f5; }
+    button:disabled { opacity: 0.6; cursor: wait; }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      font-family: var(--mono);
+      white-space: nowrap;
+    }
+    .b-ok   { background: var(--ok-bg);   color: var(--ok); }
+    .b-warn { background: var(--warn-bg); color: var(--warn); }
+    .b-err  { background: var(--err-bg);  color: var(--err); }
+    .b-info { background: var(--info-bg); color: var(--info); }
+    .b-mute { background: #eaeef2;        color: var(--muted); }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+      margin-bottom: 14px;
+    }
+    @media (max-width: 780px) {
+      .grid-2 { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 15px 16px;
+      margin-bottom: 14px;
+    }
+    .grid-2 .card { margin-bottom: 0; }
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .card-title {
+      font-size: 15px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .kv {
+      display: grid;
+      grid-template-columns: 118px 1fr;
+      row-gap: 6px;
+      column-gap: 10px;
+      font-size: 13px;
+    }
+    .k { color: var(--muted); }
+    .v { font-family: var(--mono); word-break: break-all; }
+
+    .checks {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 10px;
+    }
+    .check-item {
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 9px 11px;
+      background: #fafbfc;
+    }
+    .check-label {
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    .check-val {
+      font-family: var(--mono);
+      font-size: 12.5px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .check-sub {
+      font-size: 11.5px;
+      color: var(--muted);
+      font-family: var(--mono);
+      margin-top: 3px;
+      word-break: break-all;
+    }
+
+    .summary-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 18px;
+      font-family: var(--mono);
+      font-size: 12.5px;
+      color: var(--muted);
+      align-items: center;
+    }
+    .summary-bar strong { color: var(--text); }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-family: var(--mono);
+      font-size: 12px;
+    }
+    th, td {
+      text-align: left;
+      padding: 7px 8px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+    }
+    th {
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 11.5px;
+      background: #fafbfc;
+    }
+    tr:last-child td { border-bottom: none; }
+    .empty {
+      text-align: center;
+      color: var(--muted);
+      padding: 20px 8px;
+      font-family: var(--sans);
+    }
+    .mono { font-family: var(--mono); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="title-group">
+        <h1>
+          codex-local-proxy
+          <span id="overall-badge" class="badge b-mute">检测中...</span>
+        </h1>
+        <div class="subtitle" id="subtitle">127.0.0.1:10811 → naive 127.0.0.1:10812</div>
+      </div>
+      <div class="actions">
+        <span class="subtitle" id="last-refresh">刷新中...</span>
+        <button id="btn-probe" onclick="triggerProbe()">立即测上游连通</button>
+      </div>
+    </header>
+
+    <!-- 上游链路摘要 -->
+    <div class="card">
+      <div class="summary-bar">
+        <span>主通道 (zeus-ssh): <strong id="zeus-status">—</strong></span>
+        <span>旁路 (local-naive): <strong id="naive-status">—</strong></span>
+        <span>运行时长: <strong id="uptime">—</strong></span>
+        <span>上游探针 (auth.openai.com): <strong id="probe-summary">—</strong></span>
+        <span id="other-warn-wrap" style="display:none;">其他进程流量: <span class="badge b-warn" id="other-warn">0</span></span>
+      </div>
+    </div>
+
+    <!-- 核心双端验证卡片 -->
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">dev · Codex CLI</div>
+          <span id="cli-badge" class="badge b-mute">等待检测</span>
+        </div>
+        <div class="kv">
+          <div class="k">代理连入</div><div class="v" id="cli-link">—</div>
+          <div class="k">运行中进程</div><div class="v" id="cli-procs">—</div>
+          <div class="k">PATH 包装</div><div class="v" id="cli-path">—</div>
+          <div class="k">连接数 (活跃/总)</div><div class="v" id="cli-conns">—</div>
+          <div class="k">累计流量 (↑/↓)</div><div class="v" id="cli-bytes">—</div>
+          <div class="k">最近连入</div><div class="v" id="cli-last">—</div>
+          <div class="k">最近目标</div><div class="v" id="cli-targets">—</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">dev · Codex Desktop App</div>
+          <span id="app-badge" class="badge b-mute">等待检测</span>
+        </div>
+        <div class="kv">
+          <div class="k">代理连入</div><div class="v" id="app-link">—</div>
+          <div class="k">启动模式</div><div class="v" id="app-mode">—</div>
+          <div class="k">进程 PID</div><div class="v" id="app-pids">—</div>
+          <div class="k">连接数 (活跃/总)</div><div class="v" id="app-conns">—</div>
+          <div class="k">累计流量 (↑/↓)</div><div class="v" id="app-bytes">—</div>
+          <div class="k">最近连入</div><div class="v" id="app-last">—</div>
+          <div class="k">最近目标</div><div class="v" id="app-targets">—</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 隔离与防撞自检 -->
+    <div class="card">
+      <div class="card-head">
+        <div class="card-title">隔离与防撞自检</div>
+        <span class="subtitle" id="env-checked">—</span>
+      </div>
+      <div class="checks">
+        <div class="check-item">
+          <div class="check-label">Windows 系统代理 (WinINET)</div>
+          <div class="check-val"><span id="chk-wininet">—</span><span id="chk-wininet-b" class="badge b-mute">—</span></div>
+          <div class="check-sub" id="chk-wininet-sub">保证其他软件一律直连</div>
+        </div>
+        <div class="check-item">
+          <div class="check-label">全局代理环境变量</div>
+          <div class="check-val"><span id="chk-env">—</span><span id="chk-env-b" class="badge b-mute">—</span></div>
+          <div class="check-sub" id="chk-env-sub">User / Machine HTTP(S)_PROXY</div>
+        </div>
+        <div class="check-item">
+          <div class="check-label">子进程防串代理 (config.toml)</div>
+          <div class="check-val"><span id="chk-shell">—</span><span id="chk-shell-b" class="badge b-mute">—</span></div>
+          <div class="check-sub">Codex 跑的 python/IDP/MySQL 不走代理</div>
+        </div>
+        <div class="check-item">
+          <div class="check-label">凭证与 zeus 隔离 (auth.json)</div>
+          <div class="check-val"><span id="chk-auth">—</span><span id="chk-auth-b" class="badge b-mute">—</span></div>
+          <div class="check-sub" id="chk-auth-sub">对比 refresh_token 指纹（不读明文）</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 最近代理连接流 -->
+    <div class="card">
+      <div class="card-head">
+        <div class="card-title">实时代理连接流（最近 40 条）</div>
+        <span class="subtitle">只记录经过 127.0.0.1:10811 的连接元数据，不存正文与密钥</span>
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>时间</th>
+              <th>来源</th>
+              <th>通道</th>
+              <th>进程 (PID)</th>
+              <th>目标</th>
+              <th>状态</th>
+              <th>↑ / ↓</th>
+              <th>耗时</th>
+            </tr>
+          </thead>
+          <tbody id="conn-tbody">
+            <tr><td colspan="8" class="empty">加载中...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function fmtBytes(n) {
+      if (!n) return '0 B';
+      const u = ['B', 'KB', 'MB', 'GB'];
+      let i = 0, v = n;
+      while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+      return (i === 0 ? v : v.toFixed(1)) + ' ' + u[i];
+    }
+    function fmtUptime(s) {
+      if (s == null) return '—';
+      const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+      if (h > 0) return `${h}h ${m}m ${sec}s`;
+      if (m > 0) return `${m}m ${sec}s`;
+      return `${sec}s`;
+    }
+    function fmtTime(iso) {
+      if (!iso) return '—';
+      return iso.replace('T', ' ').slice(0, 19);
+    }
+    function fmtRel(epoch) {
+      if (!epoch) return '';
+      const d = Math.max(0, Math.floor(Date.now() / 1000 - epoch));
+      if (d < 5) return '刚刚';
+      if (d < 60) return `${d}秒前`;
+      if (d < 3600) return `${Math.floor(d / 60)}分钟前`;
+      return `${Math.floor(d / 3600)}小时前`;
+    }
+    function setBadge(el, text, cls) {
+      el.textContent = text;
+      el.className = 'badge ' + cls;
+    }
+    function kindBadge(kind) {
+      if (kind === 'cli') return '<span class="badge b-info">Codex CLI</span>';
+      if (kind === 'desktop_app') return '<span class="badge b-ok">Desktop App</span>';
+      if (kind === 'probe') return '<span class="badge b-mute">Probe</span>';
+      return '<span class="badge b-warn">Other</span>';
+    }
+    function routeBadge(route) {
+      if (route === 'zeus') return '<span class="badge b-ok">zeus-fast</span>';
+      if (route === 'local') return '<span class="badge b-mute">local-bulk</span>';
+      return `<span class="badge b-warn">${esc(route || '—')}</span>`;
+    }
+    function statusBadge(st) {
+      if (st === 'active') return '<span class="badge b-ok">active</span>';
+      if (st === 'closed') return '<span class="badge b-mute">closed</span>';
+      return `<span class="badge b-err">${esc(st)}</span>`;
+    }
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
+    function render(data) {
+      const svc = data.service || {};
+      const probe = data.probe;
+      const env = data.environment || {};
+      const cli = (data.clients || {}).cli || {};
+      const app = (data.clients || {}).desktop_app || {};
+      const other = (data.clients || {}).other || {};
+
+      document.getElementById('subtitle').textContent =
+        `代理 & 看板 http://${svc.listen} · 核心 API → zeus-ssh(:10812) | 大文件 CDN → local-naive(:10813)`;
+      document.getElementById('zeus-status').textContent =
+        svc.zeus_running ? `运行中 (PID ${svc.zeus_pid}, 重连 ${svc.zeus_restarts})` : `断开 (${svc.zeus_last_error || 'stopped'})`;
+      document.getElementById('naive-status').textContent =
+        svc.naive_running ? `运行中 (PID ${svc.naive_pid}, 重启 ${svc.naive_restarts})` : `未运行 (${svc.naive_last_error || 'stopped'})`;
+      document.getElementById('uptime').textContent = fmtUptime(svc.uptime_sec);
+
+      const overall = document.getElementById('overall-badge');
+      if (!svc.zeus_running && !svc.naive_running) {
+        setBadge(overall, '上游全部断开', 'b-err');
+      } else if (!svc.zeus_running) {
+        setBadge(overall, 'zeus 隧道断开（降级本机）', 'b-warn');
+      } else if (probe && !probe.ok) {
+        setBadge(overall, '上游探针失败', 'b-err');
+      } else if (env.desktop_app_mode === 'direct_warning') {
+        setBadge(overall, 'Desktop App 直连警告', 'b-warn');
+      } else if (probe && probe.ok) {
+        setBadge(overall, '双通道正常', 'b-ok');
+      } else {
+        setBadge(overall, '运行中（待探测）', 'b-info');
+      }
+
+      if (probe) {
+        document.getElementById('probe-summary').innerHTML = probe.ok
+          ? `<span style="color:var(--ok)">HTTP ${probe.http_status} · ${probe.latency_ms}ms</span> (${fmtTime(probe.checked_at)})`
+          : `<span style="color:var(--err)">失败: ${esc(probe.error || probe.http_status)}</span>`;
+      } else {
+        document.getElementById('probe-summary').textContent = '尚未探测';
+      }
+
+      const otherWrap = document.getElementById('other-warn-wrap');
+      if (other.connections_total > 0) {
+        otherWrap.style.display = '';
+        document.getElementById('other-warn').textContent =
+          `${other.connections_total} 次 (最近: ${other.last_process || 'unknown'})`;
+      } else {
+        otherWrap.style.display = 'none';
+      }
+
+      // CLI card
+      const cliBadge = document.getElementById('cli-badge');
+      if (cli.connections_total > 0) {
+        setBadge(cliBadge, cli.active_connections > 0 ? '已连上 · 活跃中' : '已验证走代理', 'b-ok');
+        document.getElementById('cli-link').textContent = `已捕获 ${cli.connections_total} 次代理连接`;
+      } else {
+        setBadge(cliBadge, '尚未检测到流量', 'b-mute');
+        document.getElementById('cli-link').textContent = '运行一次 codex 命令后此处变绿';
+      }
+      const cliPids = env.cli_running_pids || [];
+      document.getElementById('cli-procs').textContent = cliPids.length ? `运行中 (PID ${cliPids.join(', ')})` : '当前无运行中实例';
+      document.getElementById('cli-path').textContent = env.path_wrapper_ok ? '已生效 (bin 在 npm 前)' : '异常：请检查用户 PATH';
+      document.getElementById('cli-conns').textContent = `${cli.active_connections || 0} / ${cli.connections_total || 0}`;
+      document.getElementById('cli-bytes').textContent = `${fmtBytes(cli.bytes_up)} / ${fmtBytes(cli.bytes_down)}`;
+      document.getElementById('cli-last').textContent = cli.last_seen_at ? `${fmtTime(cli.last_seen_at)} (${fmtRel(cli.last_seen_epoch)})` : '—';
+      document.getElementById('cli-targets').textContent = (cli.recent_targets || []).join(', ') || '—';
+
+      // Desktop App card
+      const appBadge = document.getElementById('app-badge');
+      if (env.desktop_app_mode === 'direct_warning') {
+        setBadge(appBadge, '警告：直连模式运行中', 'b-warn');
+      } else if (app.connections_total > 0) {
+        setBadge(appBadge, app.active_connections > 0 ? '已连上 · 活跃中' : '已验证走代理', 'b-ok');
+      } else if (env.desktop_app_mode === 'proxied') {
+        setBadge(appBadge, '代理模式待流量', 'b-info');
+      } else {
+        setBadge(appBadge, '未运行 / 无流量', 'b-mute');
+      }
+      document.getElementById('app-link').textContent = app.connections_total > 0
+        ? `已捕获 ${app.connections_total} 次代理连接`
+        : '从「Codex (Proxy)」快捷方式打开并交互后此处变绿';
+      const modeMap = {
+        proxied: '代理模式 (--proxy-server=127.0.0.1:10811)',
+        direct_warning: '直连模式（请用 Codex (Proxy) 快捷方式重启）',
+        stopped: '未运行',
+      };
+      document.getElementById('app-mode').textContent = modeMap[env.desktop_app_mode] || '检测中...';
+      const appPids = env.desktop_app_pids || [];
+      document.getElementById('app-pids').textContent = appPids.length ? appPids.join(', ') : '—';
+      document.getElementById('app-conns').textContent = `${app.active_connections || 0} / ${app.connections_total || 0}`;
+      document.getElementById('app-bytes').textContent = `${fmtBytes(app.bytes_up)} / ${fmtBytes(app.bytes_down)}`;
+      document.getElementById('app-last').textContent = app.last_seen_at ? `${fmtTime(app.last_seen_at)} (${fmtRel(app.last_seen_epoch)})` : '—';
+      document.getElementById('app-targets').textContent = (app.recent_targets || []).join(', ') || '—';
+
+      // Isolation checks
+      document.getElementById('env-checked').textContent = env.checked_at ? `自检于 ${fmtTime(env.checked_at)}` : '自检中...';
+      document.getElementById('chk-wininet').textContent = env.wininet_proxy_enabled ? (env.wininet_proxy_server || '已开启') : '关闭';
+      setBadge(document.getElementById('chk-wininet-b'), env.wininet_proxy_enabled ? 'ON' : 'OFF', env.wininet_proxy_enabled ? 'b-warn' : 'b-ok');
+
+      const gvars = env.global_proxy_vars || [];
+      document.getElementById('chk-env').textContent = gvars.length ? gvars.join(', ') : '无';
+      setBadge(document.getElementById('chk-env-b'), gvars.length ? '存在' : '干净', gvars.length ? 'b-warn' : 'b-ok');
+
+      document.getElementById('chk-shell').textContent = env.shell_policy_exclude_ok ? '已排除代理变量' : '未配置';
+      setBadge(document.getElementById('chk-shell-b'), env.shell_policy_exclude_ok ? 'OK' : '缺失', env.shell_policy_exclude_ok ? 'b-ok' : 'b-warn');
+
+      const auth = env.auth || {};
+      const authB = document.getElementById('chk-auth-b');
+      if (!auth.exists) {
+        document.getElementById('chk-auth').textContent = '未登录';
+        setBadge(authB, '待登录', 'b-info');
+        document.getElementById('chk-auth-sub').textContent = '请新开终端跑 codex login --device-auth 获取独立会话';
+      } else if (auth.decoupled_from_zeus === true) {
+        document.getElementById('chk-auth').textContent = `sha8=${auth.rt_sha8}`;
+        setBadge(authB, '已独立', 'b-ok');
+        document.getElementById('chk-auth-sub').textContent = `与 zeus (00ba261f) 无冲突 · 刷新 ${fmtTime(auth.last_refresh)}`;
+      } else if (auth.decoupled_from_zeus === false) {
+        document.getElementById('chk-auth').textContent = `sha8=${auth.rt_sha8}`;
+        setBadge(authB, '与 zeus 冲突', 'b-err');
+        document.getElementById('chk-auth-sub').textContent = '与 zeus 共用同一 refresh_token！请删 auth.json 重登';
+      } else {
+        document.getElementById('chk-auth').textContent = '已存在';
+        setBadge(authB, '未知格式', 'b-warn');
+      }
+
+      // Connections table
+      const tbody = document.getElementById('conn-tbody');
+      const conns = data.connections || [];
+      if (!conns.length) {
+        tbody.innerHTML = '<tr><td colspan="8" class="empty">暂无代理连接记录（运行 codex 或打开 Codex (Proxy) 后会实时出现）</td></tr>';
+      } else {
+        tbody.innerHTML = conns.map(c => `
+          <tr>
+            <td>${esc(fmtTime(c.time).slice(11))}</td>
+            <td>${kindBadge(c.kind)}</td>
+            <td>${routeBadge(c.route)}</td>
+            <td>${esc(c.process || 'unknown')} <span style="color:var(--muted)">(${esc(c.pid ?? '—')})</span></td>
+            <td>${esc(c.target)}</td>
+            <td>${statusBadge(c.status)}</td>
+            <td>${fmtBytes(c.bytes_up)} / ${fmtBytes(c.bytes_down)}</td>
+            <td>${c.status === 'active' ? '—' : (c.duration_ms + ' ms')}</td>
+          </tr>
+        `).join('');
+      }
+
+      document.getElementById('last-refresh').textContent = `每 2s 刷新 · ${new Date().toLocaleTimeString()}`;
+    }
+
+    async function fetchStatus() {
+      try {
+        const r = await fetch('/api/status', { cache: 'no-store' });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        render(await r.json());
+      } catch (e) {
+        setBadge(document.getElementById('overall-badge'), '看板离线', 'b-err');
+        document.getElementById('last-refresh').textContent = '连接断开: ' + e.message;
+      }
+    }
+
+    async function triggerProbe() {
+      const btn = document.getElementById('btn-probe');
+      btn.disabled = true;
+      btn.textContent = '探测中...';
+      try {
+        await fetch('/api/probe', { method: 'POST' });
+        await fetchStatus();
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '立即测上游连通';
+      }
+    }
+
+    fetchStatus();
+    setInterval(fetchStatus, 2000);
+  </script>
+</body>
+</html>

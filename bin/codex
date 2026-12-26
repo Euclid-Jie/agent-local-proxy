@@ -3,7 +3,7 @@
 # Proxy lifecycle (127.0.0.1:10811) is managed by PyLot; this wrapper never starts naive.exe.
 if ! { [ "$#" -eq 1 ] && [[ "$1" == "--version" || "$1" == "-V" || "$1" == "--help" || "$1" == "-h" ]]; }; then
     if ! (exec 3<>/dev/tcp/127.0.0.1/10811) 2>/dev/null; then
-        echo "[codex-local-proxy] 127.0.0.1:10811 is not listening. Please start 'codex-local-proxy' in PyLot Services first." >&2
+        echo "[agent-local-proxy] 127.0.0.1:10811 is not listening. Please start 'agent-local-proxy' in PyLot Services first." >&2
         exit 1
     fi
 fi

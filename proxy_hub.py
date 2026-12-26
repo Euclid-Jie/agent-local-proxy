@@ -1,20 +1,25 @@
-"""codex-local-proxy — Split-route loopback proxy hub + live localhost dashboard.
+"""agent-local-proxy — Split-route loopback proxy hub + live localhost dashboard.
 
-Managed as a single long-running Service in PyLot:
+One PyLot-managed loopback hub for local coding agents (Codex CLI / Desktop App
+and Google Antigravity IDE):
   - Fast lane  (127.0.0.1:10812): SSH tunnel to zeus's codex-naive.service
     (127.0.0.1:10811 on zeus). Carries ONLY low-latency core OpenAI/ChatGPT API
     hosts (chatgpt.com, *.chatgpt.com, openai.com, *.openai.com) at ~0.9s RTT
     without saturating zeus's 3 Mbps bandwidth.
-  - Bulk lane  (127.0.0.1:10813): local `naive.exe naive.json`. Carries heavy
-    static/CDN downloads (e.g. persistent.oaistatic.com 446MB runtime bundles,
-    raw.githubusercontent.com, etc.) AND serves as automatic failover if the
-    zeus SSH tunnel is momentarily reconnecting.
+  - Bulk lane  (127.0.0.1:10813): local `naive.exe naive.json`. Carries every
+    other host: heavy static/CDN downloads (e.g. persistent.oaistatic.com 446MB
+    runtime bundles, raw.githubusercontent.com), AND all Antigravity / Google
+    traffic (daily-cloudcode-pa.googleapis.com, generativelanguage.googleapis.com,
+    updates/CDN — deliberately local-first, same upstream exit node as zeus's
+    gemini-naive) AND serves as automatic failover if the zeus SSH tunnel is
+    momentarily reconnecting.
   - Both child processes are bound to a single Windows Job Object with
     KILL_ON_JOB_CLOSE so stopping/restarting in PyLot tears down everything
     cleanly with zero orphan processes.
   - Public loopback listener (127.0.0.1:10811) serves BOTH:
       * HTTP/HTTPS proxy forwarding (CONNECT / absolute-URI) with cached Win32
-        PID attribution (CLI vs Desktop App vs Probe vs Other) and TCP_NODELAY.
+        PID attribution (Codex CLI / Codex Desktop / Antigravity IDE / agy CLI /
+        Probe / Other) and TCP_NODELAY.
       * Localhost dashboard UI & JSON API: http://127.0.0.1:10811/
 """
 
@@ -35,6 +40,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 import winreg
 from dataclasses import dataclass, field
@@ -57,8 +63,9 @@ BULK_UPSTREAM_HOST = "127.0.0.1"
 BULK_UPSTREAM_PORT = 10813
 
 # Only small, latency-sensitive core API/auth hosts use the fast zeus SSH tunnel.
-# Everything else (persistent.oaistatic.com 446MB runtime, gvt1, github, etc.)
-# goes through local naive.exe so zeus's 3 Mbps link stays clean and fast.
+# Everything else — including ALL Antigravity/Google hosts (local-first by design),
+# persistent.oaistatic.com 446MB runtime, gvt1, github — goes through local
+# naive.exe so zeus's 3 Mbps link stays clean and fast.
 FAST_LANE_SUFFIXES = (
     "chatgpt.com",
     "openai.com",
@@ -68,6 +75,9 @@ FAST_LANE_SUFFIXES = (
 ZEUS_SHARED_RT_SHA8 = "00ba261f"
 
 PROBE_URL = "https://auth.openai.com/.well-known/openid-configuration"
+# Antigravity Cloud Code backend root: any HTTP status < 500 (normally 404)
+# proves the proxy + TLS path works and spends zero model quota.
+ANTIGRAVITY_PROBE_URL = "https://daily-cloudcode-pa.googleapis.com/"
 CREDENTIAL_RE = re.compile(r"(https?|quic|socks5)://[^/\s@]+@", re.IGNORECASE)
 
 # ---------------------------------------------------------------------------
@@ -271,7 +281,10 @@ _PID_CACHE_TTL = 60.0
 
 
 def classify_pid(pid: int | None) -> tuple[str, str, str]:
-    """Return (kind, exe_name, exe_path) where kind in {'desktop_app', 'cli', 'probe', 'other'}."""
+    """Return (kind, exe_name, exe_path).
+
+    kind in {'desktop_app', 'cli', 'antigravity_app', 'antigravity_cli', 'probe', 'other'}.
+    """
     if not pid:
         return ("other", "unknown", "")
     if pid == os.getpid():
@@ -326,6 +339,23 @@ def classify_pid(pid: int | None) -> tuple[str, str, str]:
         or (exe_name.lower() == "node.exe" and "codex" in joined_paths)
     ):
         res = ("cli", exe_name, exe_path)
+    elif (
+        exe_name.lower() in ("agy.exe", "agy")
+        or "agy.exe" in joined_names
+        or "\\.local\\bin\\agy" in joined_paths
+        or "/.local/bin/agy" in joined_paths
+    ):
+        res = ("antigravity_cli", exe_name, exe_path)
+    elif (
+        "programs\\antigravity\\" in joined_paths
+        or "antigravity.exe" in joined_names
+        or "language_server.exe" in joined_names
+        or "agy-desktop-helper.exe" in joined_names
+        or "agy-desktop-rtc.exe" in joined_names
+    ):
+        # Antigravity IDE main process (Electron) + its Go language_server.exe
+        # and desktop helpers; anything spawned underneath inherits the label.
+        res = ("antigravity_app", exe_name, exe_path)
     else:
         res = ("other", exe_name, exe_path)
 
@@ -415,12 +445,15 @@ class HubState:
         self.clients: dict[str, ClientStats] = {
             "cli": ClientStats(),
             "desktop_app": ClientStats(),
+            "antigravity_app": ClientStats(),
+            "antigravity_cli": ClientStats(),
             "other": ClientStats(),
             "probe": ClientStats(),
         }
         self.connections: collections.deque[dict] = collections.deque(maxlen=40)
         self._conn_seq = 0
         self.last_probe: dict | None = None
+        self.last_probe_antigravity: dict | None = None
         self.env_snapshot: dict = {}
         self.lock = threading.Lock()
 
@@ -560,12 +593,22 @@ def inspect_host_environment() -> dict:
     cli_procs: list[dict] = []
     tree = snapshot_process_tree()
     chatgpt_pids = [pid for pid, (_ppid, name) in tree.items() if name.lower() == "chatgpt.exe"]
+    antigravity_exe_pids = [pid for pid, (_ppid, name) in tree.items() if name.lower() == "antigravity.exe"]
+    antigravity_ls_pids: list[int] = []
+    agy_cli_pids: list[int] = []
     for pid, (_ppid, name) in tree.items():
-        if name.lower() == "codex.exe":
+        lname = name.lower()
+        if lname == "codex.exe":
             ep = get_process_image_path(pid)
             epl = ep.lower()
             if ep and "openai.codex" not in epl and "codex-runtimes" not in epl and "app-server-daemon" not in epl:
                 cli_procs.append({"pid": pid, "path": ep})
+        elif lname == "language_server.exe":
+            ep = get_process_image_path(pid).lower()
+            if "programs\\antigravity\\" in ep:
+                antigravity_ls_pids.append(pid)
+        elif lname in ("agy.exe", "agy"):
+            agy_cli_pids.append(pid)
 
     if chatgpt_pids:
         try:
@@ -598,6 +641,43 @@ def inspect_host_environment() -> dict:
     else:
         desktop_mode = "direct_warning"
 
+    # Antigravity IDE (Antigravity.exe main process; child processes use --type=).
+    antigravity_procs: list[dict] = []
+    if antigravity_exe_pids:
+        try:
+            ag_ps_cmd = (
+                "$res=@();"
+                "Get-CimInstance Win32_Process -Filter \"Name='Antigravity.exe'\" -EA SilentlyContinue | ForEach-Object {"
+                "  $cl=[string]$_.CommandLine;"
+                "  if($cl -and ($cl -notmatch '--type=|--import=|main\\.mjs')){"
+                "    $res += @{pid=[int]$_.ProcessId; proxied=($cl -match '--proxy-server=http://127\\.0\\.0\\.1:10811')}"
+                "  }"
+                "};"
+                "$res | ConvertTo-Json -Compress -Depth 3"
+            )
+            out = subprocess.check_output(
+                ["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ag_ps_cmd],
+                text=True,
+                timeout=6,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            ).strip()
+            if out:
+                parsed = json.loads(out)
+                antigravity_procs = parsed if isinstance(parsed, list) else [parsed]
+        except Exception:
+            antigravity_procs = [{"pid": antigravity_exe_pids[0], "proxied": False}]
+
+    if not antigravity_procs:
+        antigravity_mode = "stopped"
+    elif all(p.get("proxied") for p in antigravity_procs):
+        antigravity_mode = "proxied"
+    else:
+        antigravity_mode = "direct_warning"
+
+    antigravity_installed = (
+        pathlib.Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "antigravity" / "Antigravity.exe"
+    ).exists()
+
     return {
         "checked_at": now_iso(),
         "wininet_proxy_enabled": bool(proxy_enable),
@@ -609,6 +689,11 @@ def inspect_host_environment() -> dict:
         "desktop_app_mode": desktop_mode,
         "desktop_app_pids": [p.get("pid") for p in desktop_procs],
         "cli_running_pids": [p.get("pid") for p in cli_procs],
+        "antigravity_installed": antigravity_installed,
+        "antigravity_app_mode": antigravity_mode,
+        "antigravity_app_pids": [p.get("pid") for p in antigravity_procs],
+        "antigravity_ls_pids": sorted(antigravity_ls_pids),
+        "antigravity_cli_pids": sorted(agy_cli_pids),
     }
 
 
@@ -643,6 +728,52 @@ def run_upstream_probe() -> dict:
     with STATE.lock:
         STATE.last_probe = res
     return res
+
+
+def run_antigravity_probe() -> dict:
+    """Actively probe the Antigravity Cloud Code backend via 127.0.0.1:10811.
+
+    The root normally answers 404; any HTTP status < 500 proves the proxy +
+    TLS path is alive and spends no model quota / tokens.
+    """
+    t0 = time.monotonic()
+    res = {
+        "checked_at": now_iso(),
+        "url": ANTIGRAVITY_PROBE_URL,
+        "ok": False,
+        "http_status": None,
+        "latency_ms": None,
+        "error": None,
+    }
+    try:
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler(
+                {
+                    "http": f"http://{LISTEN_HOST}:{LISTEN_PORT}",
+                    "https": f"http://{LISTEN_HOST}:{LISTEN_PORT}",
+                }
+            )
+        )
+        req = urllib.request.Request(ANTIGRAVITY_PROBE_URL, headers={"User-Agent": "agent-local-proxy-probe/1.0"})
+        try:
+            with opener.open(req, timeout=12) as resp:
+                resp.read(256)
+                res["http_status"] = int(resp.status)
+                res["ok"] = 200 <= resp.status < 400
+        except urllib.error.HTTPError as exc:
+            res["http_status"] = int(exc.code)
+            res["ok"] = exc.code < 500
+    except Exception as exc:
+        res["error"] = str(exc)
+    res["latency_ms"] = int((time.monotonic() - t0) * 1000)
+    with STATE.lock:
+        STATE.last_probe_antigravity = res
+    return res
+
+
+def run_initial_probes() -> None:
+    run_upstream_probe()
+    run_antigravity_probe()
 
 
 def env_inspector_loop(stop_evt: threading.Event) -> None:
@@ -810,7 +941,7 @@ def build_status_payload() -> dict:
         conns = [{k: v for k, v in c.items() if not k.startswith("_")} for c in STATE.connections]
         return {
             "service": {
-                "name": "codex-local-proxy",
+                "name": "agent-local-proxy",
                 "started_at": STATE.started_at,
                 "uptime_sec": int(time.time() - STATE.started_epoch),
                 "hub_pid": os.getpid(),
@@ -828,6 +959,7 @@ def build_status_payload() -> dict:
                 "naive_last_error": STATE.naive_last_error,
             },
             "probe": STATE.last_probe,
+            "probe_antigravity": STATE.last_probe_antigravity,
             "clients": {k: v.to_dict() for k, v in STATE.clients.items()},
             "environment": STATE.env_snapshot,
             "connections": conns,
@@ -864,8 +996,11 @@ async def handle_dashboard_request(method: str, path: str, writer: asyncio.Strea
         body = json.dumps(build_status_payload(), ensure_ascii=False).encode("utf-8")
         writer.write(make_http_response("200 OK", "application/json; charset=utf-8", body))
     elif method == "POST" and clean_path == "/api/probe":
-        res = await asyncio.to_thread(run_upstream_probe)
-        body = json.dumps(res, ensure_ascii=False).encode("utf-8")
+        openai_res, ag_res = await asyncio.gather(
+            asyncio.to_thread(run_upstream_probe),
+            asyncio.to_thread(run_antigravity_probe),
+        )
+        body = json.dumps({"openai": openai_res, "antigravity": ag_res}, ensure_ascii=False).encode("utf-8")
         writer.write(make_http_response("200 OK", "application/json; charset=utf-8", body))
     else:
         writer.write(make_http_response("404 Not Found", "application/json; charset=utf-8", b'{"error":"not_found"}'))
@@ -1053,7 +1188,7 @@ async def main_async() -> None:
     server = await asyncio.start_server(handle_client, LISTEN_HOST, LISTEN_PORT)
     print(f"[hub] proxy & dashboard listening on http://{LISTEN_HOST}:{LISTEN_PORT}/", flush=True)
 
-    threading.Thread(target=run_upstream_probe, name="initial-probe", daemon=True).start()
+    threading.Thread(target=run_initial_probes, name="initial-probe", daemon=True).start()
 
     try:
         await async_stop.wait()

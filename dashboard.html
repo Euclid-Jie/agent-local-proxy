@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Codex Local Proxy · dev 看板</title>
+  <title>Agent Local Proxy · dev 看板</title>
   <style>
     :root {
       --bg: #f6f7f9;
@@ -101,7 +101,7 @@
       gap: 14px;
       margin-bottom: 14px;
     }
-    @media (max-width: 780px) {
+    @media (max-width: 860px) {
       .grid-2 { grid-template-columns: 1fr; }
     }
     .card {
@@ -212,10 +212,10 @@
     <header>
       <div class="title-group">
         <h1>
-          codex-local-proxy
+          agent-local-proxy
           <span id="overall-badge" class="badge b-mute">检测中...</span>
         </h1>
-        <div class="subtitle" id="subtitle">127.0.0.1:10811 → naive 127.0.0.1:10812</div>
+        <div class="subtitle" id="subtitle">127.0.0.1:10811 → naive 127.0.0.1:10813</div>
       </div>
       <div class="actions">
         <span class="subtitle" id="last-refresh">刷新中...</span>
@@ -229,12 +229,13 @@
         <span>主通道 (zeus-ssh): <strong id="zeus-status">—</strong></span>
         <span>旁路 (local-naive): <strong id="naive-status">—</strong></span>
         <span>运行时长: <strong id="uptime">—</strong></span>
-        <span>上游探针 (auth.openai.com): <strong id="probe-summary">—</strong></span>
+        <span>OpenAI 探针: <strong id="probe-summary">—</strong></span>
+        <span>Antigravity 探针: <strong id="probe-ag-summary">—</strong></span>
         <span id="other-warn-wrap" style="display:none;">其他进程流量: <span class="badge b-warn" id="other-warn">0</span></span>
       </div>
     </div>
 
-    <!-- 核心双端验证卡片 -->
+    <!-- 核心客户端验证卡片 -->
     <div class="grid-2">
       <div class="card">
         <div class="card-head">
@@ -267,6 +268,37 @@
           <div class="k">最近目标</div><div class="v" id="app-targets">—</div>
         </div>
       </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">dev · Antigravity IDE</div>
+          <span id="ag-badge" class="badge b-mute">等待检测</span>
+        </div>
+        <div class="kv">
+          <div class="k">代理连入</div><div class="v" id="ag-link">—</div>
+          <div class="k">启动模式</div><div class="v" id="ag-mode">—</div>
+          <div class="k">进程 PID (main/LS)</div><div class="v" id="ag-pids">—</div>
+          <div class="k">连接数 (活跃/总)</div><div class="v" id="ag-conns">—</div>
+          <div class="k">累计流量 (↑/↓)</div><div class="v" id="ag-bytes">—</div>
+          <div class="k">最近连入</div><div class="v" id="ag-last">—</div>
+          <div class="k">最近目标</div><div class="v" id="ag-targets">—</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">dev · Antigravity CLI (agy)</div>
+          <span id="agcli-badge" class="badge b-mute">等待检测</span>
+        </div>
+        <div class="kv">
+          <div class="k">代理连入</div><div class="v" id="agcli-link">—</div>
+          <div class="k">运行中进程</div><div class="v" id="agcli-procs">—</div>
+          <div class="k">连接数 (活跃/总)</div><div class="v" id="agcli-conns">—</div>
+          <div class="k">累计流量 (↑/↓)</div><div class="v" id="agcli-bytes">—</div>
+          <div class="k">最近连入</div><div class="v" id="agcli-last">—</div>
+          <div class="k">最近目标</div><div class="v" id="agcli-targets">—</div>
+        </div>
+      </div>
     </div>
 
     <!-- 隔离与防撞自检 -->
@@ -295,6 +327,11 @@
           <div class="check-label">凭证与 zeus 隔离 (auth.json)</div>
           <div class="check-val"><span id="chk-auth">—</span><span id="chk-auth-b" class="badge b-mute">—</span></div>
           <div class="check-sub" id="chk-auth-sub">对比 refresh_token 指纹（不读明文）</div>
+        </div>
+        <div class="check-item">
+          <div class="check-label">Antigravity 启动模式</div>
+          <div class="check-val"><span id="chk-ag-mode">—</span><span id="chk-ag-mode-b" class="badge b-mute">—</span></div>
+          <div class="check-sub">须从 Antigravity (Proxy) 快捷方式启动</div>
         </div>
       </div>
     </div>
@@ -360,13 +397,17 @@
     }
     function kindBadge(kind) {
       if (kind === 'cli') return '<span class="badge b-info">Codex CLI</span>';
-      if (kind === 'desktop_app') return '<span class="badge b-ok">Desktop App</span>';
+      if (kind === 'desktop_app') return '<span class="badge b-ok">Codex Desktop</span>';
+      if (kind === 'antigravity_app') return '<span class="badge b-info">Antigravity IDE</span>';
+      if (kind === 'antigravity_cli') return '<span class="badge b-info">agy CLI</span>';
       if (kind === 'probe') return '<span class="badge b-mute">Probe</span>';
       return '<span class="badge b-warn">Other</span>';
     }
     function routeBadge(route) {
       if (route === 'zeus') return '<span class="badge b-ok">zeus-fast</span>';
+      if (route === 'zeus-fallback') return '<span class="badge b-warn">zeus-fallback</span>';
       if (route === 'local') return '<span class="badge b-mute">local-bulk</span>';
+      if (route === 'local-fallback') return '<span class="badge b-warn">local-fallback</span>';
       return `<span class="badge b-warn">${esc(route || '—')}</span>`;
     }
     function statusBadge(st) {
@@ -377,17 +418,29 @@
     function esc(s) {
       return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     }
+    function renderProbe(elId, p, isAntigravity) {
+      const el = document.getElementById(elId);
+      if (!p) { el.textContent = '尚未探测'; return; }
+      if (p.ok) {
+        el.innerHTML = `<span style="color:var(--ok)">HTTP ${p.http_status} · ${p.latency_ms}ms</span> (${fmtTime(p.checked_at)})`;
+      } else {
+        el.innerHTML = `<span style="color:var(--err)">失败: ${esc(p.error || p.http_status)}</span>`;
+      }
+    }
 
     function render(data) {
       const svc = data.service || {};
       const probe = data.probe;
+      const probeAg = data.probe_antigravity;
       const env = data.environment || {};
       const cli = (data.clients || {}).cli || {};
       const app = (data.clients || {}).desktop_app || {};
+      const ag = (data.clients || {}).antigravity_app || {};
+      const agcli = (data.clients || {}).antigravity_cli || {};
       const other = (data.clients || {}).other || {};
 
       document.getElementById('subtitle').textContent =
-        `代理 & 看板 http://${svc.listen} · 核心 API → zeus-ssh(:10812) | 大文件 CDN → local-naive(:10813)`;
+        `代理 & 看板 http://${svc.listen} · OpenAI 核心 API → zeus-ssh(:10812) | Antigravity/其它 → local-naive(:10813)`;
       document.getElementById('zeus-status').textContent =
         svc.zeus_running ? `运行中 (PID ${svc.zeus_pid}, 重连 ${svc.zeus_restarts})` : `断开 (${svc.zeus_last_error || 'stopped'})`;
       document.getElementById('naive-status').textContent =
@@ -399,23 +452,18 @@
         setBadge(overall, '上游全部断开', 'b-err');
       } else if (!svc.zeus_running) {
         setBadge(overall, 'zeus 隧道断开（降级本机）', 'b-warn');
-      } else if (probe && !probe.ok) {
+      } else if ((probe && !probe.ok) || (probeAg && !probeAg.ok)) {
         setBadge(overall, '上游探针失败', 'b-err');
-      } else if (env.desktop_app_mode === 'direct_warning') {
-        setBadge(overall, 'Desktop App 直连警告', 'b-warn');
-      } else if (probe && probe.ok) {
+      } else if (env.desktop_app_mode === 'direct_warning' || env.antigravity_app_mode === 'direct_warning') {
+        setBadge(overall, '有客户端直连警告', 'b-warn');
+      } else if (probe && probe.ok && probeAg && probeAg.ok) {
         setBadge(overall, '双通道正常', 'b-ok');
       } else {
         setBadge(overall, '运行中（待探测）', 'b-info');
       }
 
-      if (probe) {
-        document.getElementById('probe-summary').innerHTML = probe.ok
-          ? `<span style="color:var(--ok)">HTTP ${probe.http_status} · ${probe.latency_ms}ms</span> (${fmtTime(probe.checked_at)})`
-          : `<span style="color:var(--err)">失败: ${esc(probe.error || probe.http_status)}</span>`;
-      } else {
-        document.getElementById('probe-summary').textContent = '尚未探测';
-      }
+      renderProbe('probe-summary', probe, false);
+      renderProbe('probe-ag-summary', probeAg, true);
 
       const otherWrap = document.getElementById('other-warn-wrap');
       if (other.connections_total > 0) {
@@ -426,7 +474,7 @@
         otherWrap.style.display = 'none';
       }
 
-      // CLI card
+      // Codex CLI card
       const cliBadge = document.getElementById('cli-badge');
       if (cli.connections_total > 0) {
         setBadge(cliBadge, cli.active_connections > 0 ? '已连上 · 活跃中' : '已验证走代理', 'b-ok');
@@ -443,7 +491,7 @@
       document.getElementById('cli-last').textContent = cli.last_seen_at ? `${fmtTime(cli.last_seen_at)} (${fmtRel(cli.last_seen_epoch)})` : '—';
       document.getElementById('cli-targets').textContent = (cli.recent_targets || []).join(', ') || '—';
 
-      // Desktop App card
+      // Codex Desktop App card
       const appBadge = document.getElementById('app-badge');
       if (env.desktop_app_mode === 'direct_warning') {
         setBadge(appBadge, '警告：直连模式运行中', 'b-warn');
@@ -469,6 +517,53 @@
       document.getElementById('app-bytes').textContent = `${fmtBytes(app.bytes_up)} / ${fmtBytes(app.bytes_down)}`;
       document.getElementById('app-last').textContent = app.last_seen_at ? `${fmtTime(app.last_seen_at)} (${fmtRel(app.last_seen_epoch)})` : '—';
       document.getElementById('app-targets').textContent = (app.recent_targets || []).join(', ') || '—';
+
+      // Antigravity IDE card
+      const agBadge = document.getElementById('ag-badge');
+      if (!env.antigravity_installed) {
+        setBadge(agBadge, '未安装', 'b-mute');
+      } else if (env.antigravity_app_mode === 'direct_warning') {
+        setBadge(agBadge, '警告：直连模式运行中', 'b-warn');
+      } else if (ag.connections_total > 0) {
+        setBadge(agBadge, ag.active_connections > 0 ? '已连上 · 活跃中' : '已验证走代理', 'b-ok');
+      } else if (env.antigravity_app_mode === 'proxied') {
+        setBadge(agBadge, '代理模式待流量', 'b-info');
+      } else {
+        setBadge(agBadge, '未运行 / 无流量', 'b-mute');
+      }
+      document.getElementById('ag-link').textContent = ag.connections_total > 0
+        ? `已捕获 ${ag.connections_total} 次代理连接`
+        : '从「Antigravity (Proxy)」快捷方式打开并交互后此处变绿';
+      const agModeMap = {
+        proxied: '代理模式 (--proxy-server=127.0.0.1:10811)',
+        direct_warning: '直连模式（请用 Antigravity (Proxy) 快捷方式重启）',
+        stopped: env.antigravity_installed ? '未运行' : '未安装',
+      };
+      document.getElementById('ag-mode').textContent = agModeMap[env.antigravity_app_mode] || '检测中...';
+      const agPids = env.antigravity_app_pids || [];
+      const agLs = env.antigravity_ls_pids || [];
+      document.getElementById('ag-pids').textContent =
+        (agPids.length || agLs.length) ? `main ${agPids.join(',') || '—'} / LS ${agLs.join(',') || '—'}` : '—';
+      document.getElementById('ag-conns').textContent = `${ag.active_connections || 0} / ${ag.connections_total || 0}`;
+      document.getElementById('ag-bytes').textContent = `${fmtBytes(ag.bytes_up)} / ${fmtBytes(ag.bytes_down)}`;
+      document.getElementById('ag-last').textContent = ag.last_seen_at ? `${fmtTime(ag.last_seen_at)} (${fmtRel(ag.last_seen_epoch)})` : '—';
+      document.getElementById('ag-targets').textContent = (ag.recent_targets || []).join(', ') || '—';
+
+      // Antigravity CLI card
+      const agcliBadge = document.getElementById('agcli-badge');
+      if (agcli.connections_total > 0) {
+        setBadge(agcliBadge, agcli.active_connections > 0 ? '已连上 · 活跃中' : '已验证走代理', 'b-ok');
+        document.getElementById('agcli-link').textContent = `已捕获 ${agcli.connections_total} 次代理连接`;
+      } else {
+        setBadge(agcliBadge, '尚未检测到流量', 'b-mute');
+        document.getElementById('agcli-link').textContent = '本机未装 agy CLI 时保持灰色（zeus 上的 agy 不经过本代理）';
+      }
+      const agcliPids = env.antigravity_cli_pids || [];
+      document.getElementById('agcli-procs').textContent = agcliPids.length ? `运行中 (PID ${agcliPids.join(', ')})` : '当前无运行中实例';
+      document.getElementById('agcli-conns').textContent = `${agcli.active_connections || 0} / ${agcli.connections_total || 0}`;
+      document.getElementById('agcli-bytes').textContent = `${fmtBytes(agcli.bytes_up)} / ${fmtBytes(agcli.bytes_down)}`;
+      document.getElementById('agcli-last').textContent = agcli.last_seen_at ? `${fmtTime(agcli.last_seen_at)} (${fmtRel(agcli.last_seen_epoch)})` : '—';
+      document.getElementById('agcli-targets').textContent = (agcli.recent_targets || []).join(', ') || '—';
 
       // Isolation checks
       document.getElementById('env-checked').textContent = env.checked_at ? `自检于 ${fmtTime(env.checked_at)}` : '自检中...';
@@ -501,11 +596,27 @@
         setBadge(authB, '未知格式', 'b-warn');
       }
 
+      const agMode = env.antigravity_app_mode;
+      const agModeB = document.getElementById('chk-ag-mode-b');
+      if (!env.antigravity_installed) {
+        document.getElementById('chk-ag-mode').textContent = '未安装';
+        setBadge(agModeB, '—', 'b-mute');
+      } else if (agMode === 'proxied') {
+        document.getElementById('chk-ag-mode').textContent = '代理模式';
+        setBadge(agModeB, 'OK', 'b-ok');
+      } else if (agMode === 'direct_warning') {
+        document.getElementById('chk-ag-mode').textContent = '直连运行中';
+        setBadge(agModeB, '警告', 'b-warn');
+      } else {
+        document.getElementById('chk-ag-mode').textContent = '未运行';
+        setBadge(agModeB, 'OFF', 'b-mute');
+      }
+
       // Connections table
       const tbody = document.getElementById('conn-tbody');
       const conns = data.connections || [];
       if (!conns.length) {
-        tbody.innerHTML = '<tr><td colspan="8" class="empty">暂无代理连接记录（运行 codex 或打开 Codex (Proxy) 后会实时出现）</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="8" class="empty">暂无代理连接记录（运行 codex / 打开 Codex (Proxy) 或 Antigravity (Proxy) 后会实时出现）</td></tr>';
       } else {
         tbody.innerHTML = conns.map(c => `
           <tr>

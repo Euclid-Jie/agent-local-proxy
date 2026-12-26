@@ -28,7 +28,7 @@ function Test-LoopbackPort {
 if (-not (Test-LoopbackPort -HostAddr $proxyHost -Port $proxyPort)) {
     Add-Type -AssemblyName PresentationFramework
     [System.Windows.MessageBox]::Show(
-        "本地 Codex 代理（127.0.0.1:10811）尚未运行。`n`n请先在 PyLot「服务」中启动 codex-local-proxy，再重新打开 Codex (Proxy)。",
+        "本地 Codex 代理（127.0.0.1:10811）尚未运行。`n`n请先在 PyLot「服务」中启动 agent-local-proxy，再重新打开 Codex (Proxy)。",
         "Codex (Proxy)",
         [System.Windows.MessageBoxButton]::OK,
         [System.Windows.MessageBoxImage]::Warning

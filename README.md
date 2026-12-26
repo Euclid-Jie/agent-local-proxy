@@ -2,7 +2,7 @@
 
 # agent-local-proxy
 
-**面向本地 AI Agent 的零依赖分流回环代理与实时状态看板（Windows）**
+**面向本地 AI Agent（Codex + Google Antigravity IDE）的零依赖分流回环代理与实时状态看板（Windows）**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.12%2B%20(Zero%20Deps)-3776AB?logo=python&logoColor=white)](https://www.python.org)
@@ -14,26 +14,31 @@
 
 ---
 
-**agent-local-proxy**（原 `codex-local-proxy`）让本机的 AI 编程代理（当前已内置 **Codex CLI** 与 **Codex Desktop App** 包装器）通过本地回环代理出网，**不开启 Windows 系统代理、不设置全局环境变量、不污染其他软件或 Agent 执行的子进程命令**，并附带 `http://127.0.0.1:10811/` 同端口实时状态看板。
+**agent-local-proxy**（原 `codex-local-proxy`）让本机的 **Codex CLI**、**Codex Desktop App** 与 **Google Antigravity IDE** 通过本地回环代理出网，**不开启 Windows 系统代理、不设置全局环境变量、不污染其他软件**，并附带 `http://127.0.0.1:10811/` 同端口实时状态看板。
 
 服务的启动 / 停止 / 重启 / 实时日志推荐由 [**PyLot**](https://github.com/Euclid-Jie/PyLot)「服务」统一托管。
+
+> 本仓库由 `codex-local-proxy` 改名并扩展而来：一个 hub 同时服务 Codex 与 Antigravity，共用同一个本地 `naive.exe` 和同一个看板。
 
 ## 架构设计
 
 ```text
-                                                        ┌── 核心 API (chatgpt.com / openai.com) ──► 127.0.0.1:10812 (可选远程 SSH 隧道，低延迟)
-AI Agent CLI / Desktop App ──HTTPS_PROXY──► 127.0.0.1:10811 (proxy_hub.py)
-                                                        └── 大文件 CDN (oaistatic / github 等) ───► 127.0.0.1:10813 (本机 naive.exe，不占低延迟带宽)
-浏览器查看状态 ─────────────GET /──────────► 127.0.0.1:10811 (同端口看板)
+                                         ┌── OpenAI 核心 API (chatgpt.com / openai.com) ──► 127.0.0.1:10812 (可选远程 SSH 隧道，低延迟)
+Codex CLI / Codex Desktop App ──proxy──► 127.0.0.1:10811 (proxy_hub.py)
+Antigravity IDE ───────────────proxy──► 127.0.0.1:10811
+                                         └── 其它全部流量 (含 Antigravity/Google API、CDN、更新包)
+                                                ──► 127.0.0.1:10813 (本机 naive.exe，不占低延迟带宽)
+浏览器查看状态 ─────────────GET /──────► 127.0.0.1:10811 (同端口看板)
 ```
 
 ### 核心特性
 
 - **纯 Python 3.12 标准库，零第三方依赖**（`proxy_hub.py`）：
   - **Windows Job Object 进程树托管**（`KILL_ON_JOB_CLOSE`）：在同一 Job Object 内统一管理远程 SSH 隧道（`127.0.0.1:10812`）与本机 `naive.exe`（`127.0.0.1:10813`），停止或重启时干净释放，不留僵尸进程。
-  - **智能分流 + 自动故障回退**：核心低延迟 API 域名（`chatgpt.com`、`*.chatgpt.com`、`openai.com`、`*.openai.com`）优先走高质量隧道出口，大文件 CDN（如 runtime 更新包）自动分流至本机 `naive.exe`；任一通道异常时自动回退另一通道。
-  - **同端口代理 + 进程级识别看板**（`127.0.0.1:10811`）：基于 Win32 TCP 表与进程父子链（带 PID 缓存与 `TCP_NODELAY`），自动识别每条连接来自 **CLI**、**Desktop App** 还是其他进程。
-  - **持续自检与无消耗探针**：定期核查系统代理关闭状态、全局环境变量隔离、`config.toml` 子进程代理剥离、跨机 `auth.json` 防撞指纹（不读明文），并支持一键探针检测 `auth.openai.com` 连通性（不消耗模型额度）。
+  - **OpenAI 核心域名优先走低延迟隧道**：`chatgpt.com`、`*.chatgpt.com`、`openai.com`、`*.openai.com` 优先走高质量隧道出口，大文件 CDN 走本机 `naive.exe`，互不阻塞；任一通道异常时自动回退另一通道。
+  - **Antigravity / Google 流量 local-first**：默认直接走本机 `naive.exe`（`10813`），不额外占用远程低延迟隧道带宽；本机通道异常时由远程隧道自动兜底。
+  - **同端口代理 + 进程级识别看板**（`127.0.0.1:10811`）：基于 Win32 TCP 表与进程父子链（带 PID 缓存与 `TCP_NODELAY`），自动识别每条连接来自 **Codex CLI**、**Codex Desktop App**、**Antigravity IDE**（`Antigravity.exe` / `language_server.exe` / desktop helper）、**Antigravity CLI (`agy`)** 还是其他进程。
+  - **持续自检与无消耗双探针**：定期核查系统代理关闭状态、全局环境变量隔离、`config.toml` 子进程代理剥离、跨机 `auth.json` 防撞指纹（不读明文）以及 Codex / Antigravity 启动模式，并支持一键双探针测上游连通（`auth.openai.com` 与 `daily-cloudcode-pa.googleapis.com`，不消耗模型额度）。
 
 ---
 
@@ -41,13 +46,28 @@ AI Agent CLI / Desktop App ──HTTPS_PROXY──► 127.0.0.1:10811 (proxy_hub
 
 | 文件 | 说明 |
 |------|------|
-| `proxy_hub.py` | 主入口（推荐由 PyLot「服务」托管），管理上游通道 + 分流转发 + 本地看板 |
+| `proxy_hub.py` | 主入口（推荐由 PyLot「服务」托管），管理 `naive.exe` + SSH 隧道 + 分流转发 + 本地看板 |
 | `dashboard.html` | 本地状态看板页面（访问 `http://127.0.0.1:10811/`） |
 | `naive.exe` | NaiveProxy Windows 客户端（不入库，需自行下载放入本目录） |
-| `naive.json` | 本机 NaiveProxy 节点配置（含凭据，不入库，建议设置仅当前用户与 SYSTEM 可读的 ACL） |
-| `bin/codex.ps1`, `bin/codex.cmd`, `bin/codex` | CLI 代理包装（置于用户 `PATH` 前位），仅对当次进程注入代理变量，不泄漏到外层终端 |
-| `launch-codex-app.vbs` / `launch-codex-app.ps1` | Desktop App 代理启动器，带 `--proxy-server` 与进程级环境变量拉起应用 |
+| `naive.json` | 本机 NaiveProxy 节点配置，监听 `http://127.0.0.1:10813`（含凭据，不入库，建议设置仅当前用户与 SYSTEM 可读的 ACL） |
+| `bin/codex.ps1`, `bin/codex.cmd`, `bin/codex` | Codex CLI 代理包装（置于用户 `PATH` 首位），仅对当次进程注入代理变量，不泄漏到外层终端 |
+| `launch-codex-app.vbs` / `launch-codex-app.ps1` | Codex Desktop App 代理启动器，带 `--proxy-server` 与进程级环境变量拉起应用（快捷方式 `Codex (Proxy).lnk` 指向这里） |
+| `launch-antigravity.vbs` / `launch-antigravity.ps1` | Antigravity IDE 代理启动器：检查 `10811`、若检测到直连旧实例则询问重启，再带 `--proxy-server=http://127.0.0.1:10811` 与进程级 `HTTP_PROXY/HTTPS_PROXY/NO_PROXY` 拉起 `Antigravity.exe`（快捷方式 `Antigravity (Proxy).lnk` 指向这里） |
 | `codex.ico` | 桌面快捷方式图标（不受 MSIX 应用升级路径变化影响） |
+
+---
+
+## Antigravity 接入说明
+
+- 本机路径：`%LOCALAPPDATA%\Programs\antigravity\Antigravity.exe`。
+- 代理注入分两层（由 `launch-antigravity.ps1` 一次性完成）：
+  - **Electron / Chromium**（界面、内嵌 webview、更新器）→ 命令行 `--proxy-server=http://127.0.0.1:10811`；
+  - **Go 后端 `resources\bin\language_server.exe`** → 继承 `Antigravity.exe` 的进程环境变量 `HTTP_PROXY/HTTPS_PROXY/NO_PROXY`。
+  - 不加 `<-loopback>`：界面需要直连 `127.0.0.1:<port>` 的本地 language server。
+- 涉及域名：`daily-cloudcode-pa.googleapis.com`、`cloudcode-pa.googleapis.com`、`generativelanguage.googleapis.com`、`aicode.googleapis.com`、`jetski-webchannel.googleapis.com`、`www.googleapis.com`、`accounts.google.com`、`play.googleapis.com`、`www.gstatic.com`、`storage.googleapis.com`、自动更新与 `antigravity.google` —— 全部走本机 `naive.exe`（`10813`）。
+- **子进程环境注意点**：注入给 language server 的代理环境变量也可能被其拉起的子进程继承；若发现 Agent 执行的本地数据库或内网脚本走了代理，需在对应执行环境做代理变量清理。
+- **Antigravity CLI (`agy`)**：hub 已预留 `antigravity_cli` 归类与看板卡片，后续本机安装 `agy.exe` 后可直接补 `bin/agy*` 包装。
+- **账号说明**：Google OAuth 的 `refresh_token` 不像 Codex 那样一次性轮换，多机共用同一账号不会互踢（共享配额）；若 OAuth 登录跳转至系统浏览器，浏览器不走 `10811`。
 
 ---
 
@@ -72,7 +92,7 @@ AI Agent CLI / Desktop App ──HTTPS_PROXY──► 127.0.0.1:10811 (proxy_hub
 
 ### 2. 启动代理服务（推荐通过 PyLot 托管）
 
-进入 [**PyLot**](https://github.com/Euclid-Jie/PyLot) → **服务** → 新增服务（也可直接运行 `python proxy_hub.py`）：
+进入 [**PyLot**](https://github.com/Euclid-Jie/PyLot) → **服务** → 新增 / 编辑服务（也可直接运行 `python proxy_hub.py`）：
 
 | 字段 | 推荐配置 |
 |------|----------|
@@ -82,24 +102,25 @@ AI Agent CLI / Desktop App ──HTTPS_PROXY──► 127.0.0.1:10811 (proxy_hub
 | 端口 | `10811`（协议选 `http`） |
 | 跟随 PyLot 启动 | 建议开启 |
 
-启动后在浏览器打开 **`http://127.0.0.1:10811/`** 即可查看：
-1. 上游通道与链路健康状态；
-2. 本地 CLI 与 Desktop App 的实时代理连接统计；
-3. 系统代理 / 环境变量 / 子进程防串代理 / 多机账号隔离四项自检状态。
+启动后在浏览器打开 **`http://127.0.0.1:10811/`** 即可实时确认：
+1. NaiveProxy 与上游链路健康状态（含 OpenAI / Antigravity 双探针）；
+2. **Codex CLI / Codex Desktop App / Antigravity IDE / agy CLI** 是否均已通过代理连入；
+3. 系统代理 / 全局变量 / 子进程防串代理 / 多机账号隔离 / Antigravity 启动模式五项自检状态。
 
 > 若代理服务未启动，包装脚本与启动器会直接给出明确提示，不会绕过管理器私自拉起隐蔽后台进程。
 
 ### 3. 日常使用
 
-- **CLI**：将 `bin/` 加入用户 `PATH` 首位后，在任意新开的 PowerShell / CMD / Git Bash 中直接运行 `codex ...` 即可自动走回环代理。
-- **Desktop App**：通过指向 `launch-codex-app.vbs` 的快捷方式启动；若检测到后台已有直连旧实例，会弹窗询问是否一键切换至代理模式。
-- **防止子进程串代理**：在 `~/.codex/config.toml` 中配置 `[shell_environment_policy] exclude`，确保 Agent 调起的 bash / PowerShell / Python / 内网数据库等子进程一律直连。
+- **Codex CLI**：将 `bin/` 加入用户 `PATH` 首位后，在任意新开的 PowerShell / CMD / Git Bash 中直接敲 `codex ...` 即可。
+- **Codex Desktop App**：通过 **`Codex (Proxy)`** 快捷方式打开；若检测到后台已有直连旧实例，会弹窗询问是否一键切到代理模式。
+- **Antigravity IDE**：通过 **`Antigravity (Proxy)`** 快捷方式打开；若检测到已有直连模式的 `Antigravity.exe`，会弹窗询问是否关闭并以代理模式重启。
+- **防子进程串代理**：在 `~/.codex/config.toml` 配置 `[shell_environment_policy] exclude`，确保 Codex 调起的 bash / PowerShell / Python / 内网数据库等子进程一律直连。
 
 ---
 
-## 多机部署时的账号隔离提醒
+## 多机部署时的 Codex 账号隔离提醒
 
-若同时在远程主机（如开发服务器）与本机运行 Codex，请务必在本机独立执行 `codex login --device-auth` 生成独立的 `~/.codex/auth.json`，**不要**直接拷贝远程主机的 `auth.json` 共用。双端共享同一条 `refresh_token` 链在刷新时会互相踢掉（`refresh_token_reused`）。本地看板内置指纹核对以辅助防撞。
+若同时在远程主机与本机运行 Codex，请务必在本机独立执行 `codex login --device-auth` 生成独立的 `~/.codex/auth.json`，**不要**直接拷贝远程主机的 `auth.json` 共用。双端共享同一条 `refresh_token` 链在刷新时会互相踢掉（`refresh_token_reused`）。本地看板内置指纹核对以辅助防撞。
 
 ---
 

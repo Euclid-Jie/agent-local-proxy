@@ -22,7 +22,7 @@ if (-not $isOfflineMeta) {
     }
 
     if (-not $portUp) {
-        [Console]::Error.WriteLine("[codex-local-proxy] 127.0.0.1:10811 is not listening. Please start 'codex-local-proxy' in PyLot Services first.")
+        [Console]::Error.WriteLine("[agent-local-proxy] 127.0.0.1:10811 is not listening. Please start 'agent-local-proxy' in PyLot Services first.")
         exit 1
     }
 }

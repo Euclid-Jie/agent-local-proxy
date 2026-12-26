@@ -622,7 +622,7 @@
           <tr>
             <td>${esc(fmtTime(c.time).slice(11))}</td>
             <td>${kindBadge(c.kind)}</td>
-            <td>${routeBadge(c.route)}</td>
+            <td>${routeBadge(c.route)}${c.fallback_reason ? ` <small>首选线路 · ${esc(c.fallback_reason)}</small>` : ''}</td>
             <td>${esc(c.process || 'unknown')} <span style="color:var(--muted)">(${esc(c.pid ?? '—')})</span></td>
             <td>${esc(c.target)}</td>
             <td>${statusBadge(c.status)}</td>

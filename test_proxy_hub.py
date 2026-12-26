@@ -26,10 +26,15 @@ class TunnelTest(unittest.IsolatedAsyncioTestCase):
                 primary, backup, client = writer(), writer(), writer()
                 with patch.object(hub, "lookup_tcp_client_pid", return_value=None), \
                      patch.object(hub, "classify_pid", return_value=("other", "test", None)), \
-                     patch.object(hub, "STATE", hub.HubState()), \
+                     patch.object(hub, "STATE", hub.HubState()) as state, \
                      patch("asyncio.open_connection", side_effect=[(reader(first), primary), (reader(ok), backup)]) as connect:
                     await hub.handle_client(reader(head + b"payload"), client)
                 retry = first not in (ok, denied)
+                reason = state.connections[0].get("fallback_reason")
+                if retry:
+                    self.assertIn("502" if first.startswith(b"HTTP") else "CONNECT", reason)
+                else:
+                    self.assertIsNone(reason)
                 self.assertEqual(connect.call_count, 2 if retry else 1)
                 self.assertEqual(client.write.call_args_list[0].args[0], denied if first == denied else ok)
                 if retry:
@@ -47,9 +52,19 @@ class TunnelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(connect.call_count, 2)
         primary.close.assert_called_once()
 
+    async def test_local_failure_reports_reason_on_zeus_fallback(self):
+        for error, expected in [(ConnectionRefusedError(), "代理连接失败"), (asyncio.TimeoutError(), "连接超时")]:
+            with self.subTest(error=error), patch("asyncio.open_connection", side_effect=[
+                error, (reader(b"HTTP/1.1 200 OK\r\n\r\n"), writer()),
+            ]):
+                _, _, route, _, reason = await hub.open_upstream_for_target(
+                    "example.org:443", b"CONNECT example.org:443 HTTP/1.1\r\n\r\n")
+                self.assertEqual((route, reason), ("zeus-fallback", expected))
+
     async def test_plain_http_does_not_send_a_handshake(self):
         proxy = writer()
         with patch("asyncio.open_connection", return_value=(reader(b""), proxy)):
-            _, _, route, reply = await hub.open_upstream_for_target("http://example.org/", b"")
+            _, _, route, reply, reason = await hub.open_upstream_for_target("http://example.org/", b"")
         self.assertEqual((route, reply), ("local", b""))
+        self.assertIsNone(reason)
         proxy.write.assert_not_called()

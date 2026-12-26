@@ -457,7 +457,7 @@ class HubState:
         self.env_snapshot: dict = {}
         self.lock = threading.Lock()
 
-    def record_conn_start(self, kind: str, pid: int | None, exe_name: str, target: str, method: str, route: str) -> dict:
+    def record_conn_start(self, kind: str, pid: int | None, exe_name: str, target: str, method: str, route: str, fallback_reason: str | None = None) -> dict:
         with self.lock:
             self._conn_seq += 1
             st = self.clients.get(kind) or self.clients["other"]
@@ -480,6 +480,7 @@ class HubState:
                 "time": st.last_seen_at,
                 "kind": kind,
                 "route": route,
+                "fallback_reason": fallback_reason,
                 "pid": pid,
                 "process": exe_name,
                 "method": method,
@@ -1041,7 +1042,7 @@ async def connect_reply(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
     return await reader.readuntil(b"\r\n\r\n")
 
 
-async def open_upstream_for_target(target: str, head: bytes) -> tuple[asyncio.StreamReader, asyncio.StreamWriter, str, bytes]:
+async def open_upstream_for_target(target: str, head: bytes) -> tuple[asyncio.StreamReader, asyncio.StreamWriter, str, bytes, str | None]:
     prefer_fast = should_use_fast_lane(target)
     if prefer_fast:
         candidates = [
@@ -1055,6 +1056,7 @@ async def open_upstream_for_target(target: str, head: bytes) -> tuple[asyncio.St
         ]
 
     last_err: Exception | None = None
+    reason = None
     for route_name, host, port in candidates:
         w = None
         try:
@@ -1065,11 +1067,20 @@ async def open_upstream_for_target(target: str, head: bytes) -> tuple[asyncio.St
                 reply = await asyncio.wait_for(connect_reply(r, w, head), timeout=10.0)
                 status = re.match(rb"HTTP/1\.[01] (\d{3})\b", reply)
                 if not status or status[1] in (b"502", b"503", b"504"):
+                    reason = f"CONNECT {int(status[1])}" if status else "CONNECT 响应无效"
                     raise OSError("upstream CONNECT failed")
-            return r, w, route_name, reply
+            return r, w, route_name, reply, reason
         except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError) as exc:
             if w is not None:
                 w.close()
+            if isinstance(exc, asyncio.TimeoutError):
+                reason = "CONNECT 超时" if w is not None else "连接超时"
+            elif isinstance(exc, asyncio.IncompleteReadError):
+                reason = "CONNECT 提前断开"
+            elif isinstance(exc, asyncio.LimitOverrunError):
+                reason = "CONNECT 响应头过长"
+            elif reason is None:
+                reason = "CONNECT 失败" if w is not None else "代理连接失败"
             last_err = exc
     raise OSError("no upstream proxy available") from last_err
 
@@ -1112,13 +1123,13 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
         pid = await asyncio.to_thread(lookup_tcp_client_pid, peer_port, LISTEN_PORT)
         cls_task = asyncio.create_task(asyncio.to_thread(classify_pid, pid))
         up_task = asyncio.create_task(open_upstream_for_target(target, head_bytes if method == "CONNECT" else b""))
-        (kind, exe_name, _exe_path), (up_reader, up_writer, route, reply) = await asyncio.gather(cls_task, up_task)
+        (kind, exe_name, _exe_path), (up_reader, up_writer, route, reply, reason) = await asyncio.gather(cls_task, up_task)
 
         display_target = target
         if method != "CONNECT" and "://" in target:
             display_target = target.split("://", 1)[1].split("/", 1)[0]
 
-        rec = STATE.record_conn_start(kind, pid, exe_name, display_target, method, route)
+        rec = STATE.record_conn_start(kind, pid, exe_name, display_target, method, route, reason)
 
         if reply:
             writer.write(reply)

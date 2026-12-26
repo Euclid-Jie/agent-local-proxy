@@ -1035,7 +1035,13 @@ async def pipe_stream(
             pass
 
 
-async def open_upstream_for_target(target: str) -> tuple[asyncio.StreamReader, asyncio.StreamWriter, str]:
+async def connect_reply(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, head: bytes) -> bytes:
+    writer.write(head)
+    await writer.drain()
+    return await reader.readuntil(b"\r\n\r\n")
+
+
+async def open_upstream_for_target(target: str, head: bytes) -> tuple[asyncio.StreamReader, asyncio.StreamWriter, str, bytes]:
     prefer_fast = should_use_fast_lane(target)
     if prefer_fast:
         candidates = [
@@ -1050,13 +1056,22 @@ async def open_upstream_for_target(target: str) -> tuple[asyncio.StreamReader, a
 
     last_err: Exception | None = None
     for route_name, host, port in candidates:
+        w = None
         try:
             r, w = await asyncio.wait_for(asyncio.open_connection(host, port), timeout=5.0)
             set_tcp_nodelay(w)
-            return r, w, route_name
-        except Exception as exc:
+            reply = b""
+            if head:
+                reply = await asyncio.wait_for(connect_reply(r, w, head), timeout=10.0)
+                status = re.match(rb"HTTP/1\.[01] (\d{3})\b", reply)
+                if not status or status[1] in (b"502", b"503", b"504"):
+                    raise OSError("upstream CONNECT failed")
+            return r, w, route_name, reply
+        except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError) as exc:
+            if w is not None:
+                w.close()
             last_err = exc
-    raise last_err or OSError("no upstream proxy available")
+    raise OSError("no upstream proxy available") from last_err
 
 
 async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -1096,8 +1111,8 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
         # Fast cached PID lookup (<0.5ms on cache hit) in parallel with upstream connect
         pid = await asyncio.to_thread(lookup_tcp_client_pid, peer_port, LISTEN_PORT)
         cls_task = asyncio.create_task(asyncio.to_thread(classify_pid, pid))
-        up_task = asyncio.create_task(open_upstream_for_target(target))
-        (kind, exe_name, _exe_path), (up_reader, up_writer, route) = await asyncio.gather(cls_task, up_task)
+        up_task = asyncio.create_task(open_upstream_for_target(target, head_bytes if method == "CONNECT" else b""))
+        (kind, exe_name, _exe_path), (up_reader, up_writer, route, reply) = await asyncio.gather(cls_task, up_task)
 
         display_target = target
         if method != "CONNECT" and "://" in target:
@@ -1105,7 +1120,17 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
 
         rec = STATE.record_conn_start(kind, pid, exe_name, display_target, method, route)
 
-        up_writer.write(head_bytes)
+        if reply:
+            writer.write(reply)
+            await writer.drain()
+            STATE.record_conn_bytes(kind, rec, down=len(reply))
+            if not reply.split()[1].startswith(b"2"):
+                await asyncio.wait_for(pipe_stream(up_reader, writer, kind, rec, "down"), timeout=10.0)
+                STATE.record_conn_end(kind, rec, "error")
+                rec = None
+                return
+        else:
+            up_writer.write(head_bytes)
         if rest_bytes:
             up_writer.write(rest_bytes)
         await up_writer.drain()

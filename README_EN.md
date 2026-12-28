@@ -72,7 +72,7 @@ Browser Dashboard ──────────GET /─────────
 
 > If you only run local `naive.exe` without an external SSH tunnel, `proxy_hub.py` automatically falls back to the local channel.
 >
-> The remote low-latency tunnel (`Host zeus`) is an **optional, personal** setup: at startup the hub probes for it (an ssh config `Host zeus` entry whose hostname resolves). When absent it never starts the tunnel thread, sends all traffic to local `naive.exe`, and stops spamming `[zeus-ssh] ssh: Could not resolve hostname zeus` every 3s. Force it with `AGENT_LOCAL_PROXY_FAST_LANE=on|off` (default `auto`). The dashboard header shows `未启用 (reason)` in that case.
+> The fast lane (`127.0.0.1:10812`, an SSH local-forward that sends core OpenAI hosts to a proxy on **another** machine) is **entirely optional** and off by default — all traffic goes through local `naive.exe`. If you do have a second proxy host: add its ssh config entry, then set `AGENT_LOCAL_PROXY_FAST_SSH_HOST=<ssh host alias>` (remote port defaults to 10811, override with `AGENT_LOCAL_PROXY_FAST_SSH_REMOTE_PORT`; `AGENT_LOCAL_PROXY_FAST_LANE=off` forces it off). When unconfigured the startup log shows a single `[fast-lane] disabled (...)` line and the dashboard header reads `未启用 (reason)`.
 
 ### 2. Run the Proxy Hub
 
@@ -104,7 +104,8 @@ It creates `Codex (Proxy)` (→ `wscript.exe launch-codex-app.vbs`, icon `codex.
 | Symptom | Fix |
 |---------|-----|
 | No `Codex (Proxy)` in Start Menu / Desktop | `.lnk` files aren't tracked — run `setup-shortcuts.ps1` (step 3) |
-| Logs repeating `[zeus-ssh] ssh: Could not resolve hostname zeus` | The tunnel is optional and unneeded here; on current code the fast lane is auto-disabled, on older code set `AGENT_LOCAL_PROXY_FAST_LANE=off` or ignore it |
+| Log shows `[fast-lane] disabled (...)` | Normal — the optional second-machine lane is unconfigured; everything goes through local naive | Nothing to do |
+| (older builds) `ssh: Could not resolve hostname ...` every 3s | Old code hardcoded an ssh alias | `git pull` and restart, or set `AGENT_LOCAL_PROXY_FAST_LANE=off` |
 | `Codex (Proxy)` says `10811` is not running | Start the `agent-local-proxy` service in PyLot first, then check `http://127.0.0.1:10811/` |
 | `alias not found ... chatgpt-desktop.exe` | Codex Desktop App (MSIX `OpenAI.Codex`) is not installed |
 | `codex` in a terminal doesn't use the proxy | `bin/` isn't first in user `PATH`, or the terminal predates the PATH change (open a new one) |

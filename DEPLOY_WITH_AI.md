@@ -133,8 +133,8 @@ python proxy_hub.py
 [hub] proxy & dashboard listening on http://127.0.0.1:10811/
 ```
 
-- `[fast-lane] disabled (...)` 是**正常**的：那是「远程 SSH 隧道（Host zeus）」的可选项，普通用户**不需要**，别去配 `ssh zeus`，也别去建 SSH 配置。
-- 若日志里出现 `[zeus-ssh] ssh: Could not resolve hostname zeus` → 说明代码是旧版本，让用户 `git pull`；不想升级就设环境变量 `AGENT_LOCAL_PROXY_FAST_LANE=off`（只影响本次/本用户）。
+- `[fast-lane] disabled (...)` 是**正常**的：那是「快速通道（SSH 隧道到另一台代理机）」的可选项，普通用户**不需要**，别去建任何 SSH 配置，也别设 `AGENT_LOCAL_PROXY_FAST_SSH_HOST`。
+- 旧版代码（≤ 8c2f49e）会在没有 ssh 配置时每 3 秒刷 `ssh: Could not resolve hostname ...` → 让用户 `git pull`（现已彻底移除硬编码），或临时设 `AGENT_LOCAL_PROXY_FAST_LANE=off`。
 - `bulk_lane(...)=False` → `naive.exe` / `naive.json` 没放对，或 10813 被别的进程占；见第 5 节。
 
 **保持这个窗口开着**，去下一步；验收完再关（然后交给 PyLot 常驻）。
@@ -146,7 +146,7 @@ python proxy_hub.py
 期望：
 
 - 顶部徽标：**绿色**（`本机通道正常` / `双通道正常`）
-- 主通道 (zeus-ssh)：`未启用 (...)`（**正常**，不用管）
+- 主通道 / 快速通道 (ssh 隧道)：`未启用 (...)`（**正常**，不用管）
 - 旁路 (local-naive)：`运行中 (PID ..., 重启 ...)`
 - 五项自检：
   - 系统代理：**已关闭 / 干净**
@@ -239,7 +239,7 @@ Antigravity IDE → 同上
 
 - `proxy_hub.py`：纯 Python 标准库、零第三方依赖；**只监听 127.0.0.1**；同时是代理和看板。
 - `naive.exe` + `naive.json`：真正的出口，用户自备；`10813`。
-- `127.0.0.1:10812`（`zeus` SSH 隧道）：**可选、可忽略**，普通用户永远用不到。
+- `127.0.0.1:10812`（快速通道，SSH 转发到另一台代理机）：**可选、默认关**，普通用户永远用不到。
 - `bin\codex*`：只对当次 `codex` 进程注入 `HTTP_PROXY/HTTPS_PROXY/NO_PROXY`，不污染外层终端。
 - `launch-codex-app.vbs`：用 `--proxy-server=http://127.0.0.1:10811` 拉起桌面版，也会在发现「后台已有直连实例」时弹窗询问是否切到代理模式。
 
@@ -249,8 +249,8 @@ Antigravity IDE → 同上
 
 | 用户看到 | 含义 | 处置 |
 |---------|------|------|
-| `[fast-lane] disabled (no ssh \`Host zeus\` entry in ssh config)` | 正常。可选的远程隧道未配置，全部流量走本机 naive | 什么都不做 |
-| `[zeus-ssh] ssh: Could not resolve hostname zeus` 每 3 秒刷屏 | 旧版代码在无 `Host zeus` 时仍硬起 ssh | `git pull` 更新后重启服务；或设 `AGENT_LOCAL_PROXY_FAST_LANE=off`；不影响使用 |
+| `[fast-lane] disabled (disabled (set AGENT_LOCAL_PROXY_FAST_SSH_HOST ...))` | 正常。可选快速通道未配置，全部流量走本机 naive | 什么都不做 |
+| （旧版）日志每 3 秒刷 `ssh: Could not resolve hostname ...` | 旧代码写死了 ssh 别名 | `git pull` 更新后重启服务；或设 `AGENT_LOCAL_PROXY_FAST_LANE=off` |
 | `[hub] ... bulk_lane(local-naive:10813)=False` | `naive.exe` 缺失 / `naive.json` 缺失或格式错 / 10813 被占 | 核对两个文件是否存在、`listen` 是否 `http://127.0.0.1:10813`；`Get-NetTCPConnection -LocalPort 10813` 看占用者 |
 | `[naive] naive.exe or naive.json missing; bulk lane disabled` | 同上 | 同上 |
 | 弹窗「本地 Codex 代理（127.0.0.1:10811）尚未运行」 | 服务没起 | 先在 PyLot 启动 `agent-local-proxy`（或 `python proxy_hub.py`），再重开快捷方式 |
@@ -287,7 +287,7 @@ Antigravity IDE → 同上
 - 一次只让我做一步，给命令 + 期望输出，等我回话再继续；
 - 不要让我把 naive.json 的凭据、auth.json、API key 发给你；
 - 不要改 Windows 系统代理，不要设全局 HTTP_PROXY，不要额外手动启动 naive.exe；
-- `[fast-lane] disabled` / 没有 ssh Host zeus 都是正常，不需要配 zeus；
+- `[fast-lane] disabled` 是正常，不需要配 SSH 快速通道；
 - 新克隆必须跑 setup-shortcuts.ps1 -Desktop，否则没有 Codex (Proxy) 快捷方式。
 我的环境：Windows <10/11>，Python <版本>，Codex 桌面版 <装了/没装>，Codex CLI <装了/没装>，有自己的 naive 节点 <有/没有>。
 ```

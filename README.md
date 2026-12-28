@@ -94,7 +94,7 @@ Antigravity IDE ───────────────proxy──► 127.
 
 > 若仅使用本机 `naive.exe` 单通道（未配置可选的远程 SSH 隧道），`proxy_hub.py` 会在隧道不可用时自动回退到本机通道正常运行。
 >
-> 远程低延迟隧道（`Host zeus`）是**可选的个人配置**：启动时会自动探测（ssh 配置文件里有 `Host zeus` 且主机名可解析），探测不到就直接不启动隧道线程、全部流量走本机 `naive.exe`，日志也不会再每 3 秒刷 `[zeus-ssh] ssh: Could not resolve hostname zeus`。需要强制开关时设环境变量 `AGENT_LOCAL_PROXY_FAST_LANE=on` / `off`（默认 `auto`）。看板顶栏会显示「未启用 (原因)」。
+> 快速通道（`127.0.0.1:10812`，通过 SSH 本地转发把 OpenAI 核心域名送到**另一台**机器上的代理）是**完全可选**的：默认关闭，全部流量走本机 `naive.exe`。自己有第二台代理机时才需要：在 ssh config 里配好对应的 Host，然后设环境变量 `AGENT_LOCAL_PROXY_FAST_SSH_HOST=<ssh 主机别名>`（远端端口默认 10811，可用 `AGENT_LOCAL_PROXY_FAST_SSH_REMOTE_PORT` 改；`AGENT_LOCAL_PROXY_FAST_LANE=off` 可强制关掉）。未配置时启动日志只有一行 `[fast-lane] disabled (...)`，看板顶栏显示「未启用 (原因)」。
 
 ### 2. 启动代理服务（推荐通过 PyLot 托管）
 
@@ -140,7 +140,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-shortcuts.ps1 -Deskt
 | 现象 | 处理 |
 |------|------|
 | 开始菜单 / 桌面没有 `Codex (Proxy)` | `.lnk` 不入库，跑一次 `setup-shortcuts.ps1`（见上面第 3 步） |
-| PyLot 日志刷 `[zeus-ssh] ssh: Could not resolve hostname zeus` | 没配也没有必要配远程隧道；拉最新代码后会自动禁用 fast lane，旧版本可设 `AGENT_LOCAL_PROXY_FAST_LANE=off` 或暂时忽略（不影响本机通道） |
+| PyLot 日志出现 `[fast-lane] disabled (...)` | 正常。可选快速通道未配置（需要第二台代理机才用），全部流量走本机 naive | 什么都不做 |
+| （旧版）日志每 3 秒刷 `ssh: Could not resolve hostname ...` | 旧代码写死了 ssh 别名 | `git pull` 更新后重启服务，或临时设 `AGENT_LOCAL_PROXY_FAST_LANE=off` |
 | 双击 `Codex (Proxy)` 弹「10811 未运行」 | 先在 PyLot 启动 `agent-local-proxy` 服务，再看 `http://127.0.0.1:10811/` |
 | 启动器报 `alias not found ... chatgpt-desktop.exe` | 未安装 MSIX 版 Codex Desktop App（`OpenAI.Codex`） |
 | 终端敲 `codex` 没走代理 | `bin/` 未在用户 `PATH` 首位，或当前终端是设置前就开的（重开一个） |

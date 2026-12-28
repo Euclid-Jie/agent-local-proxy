@@ -2,19 +2,17 @@
 
 One PyLot-managed loopback hub for local coding agents (Codex CLI / Desktop App
 and Google Antigravity IDE):
-  - Fast lane  (127.0.0.1:10812): OPTIONAL SSH tunnel to zeus's codex-naive.service
-    (127.0.0.1:10811 on zeus). Carries ONLY low-latency core OpenAI/ChatGPT API
-    hosts (chatgpt.com, *.chatgpt.com, openai.com, *.openai.com) at ~0.9s RTT
-    without saturating zeus's 3 Mbps bandwidth. Auto-detected at startup: a clone
-    with no ssh `Host zeus` entry runs bulk-lane only (detect_fast_lane /
-    AGENT_LOCAL_PROXY_FAST_LANE=on|off).
+  - Fast lane  (127.0.0.1:10812): OPTIONAL low-latency lane, an SSH local-forward to a
+    second proxy you already run elsewhere (e.g. `ssh -L 10812:127.0.0.1:10811 <host>`).
+    Carries ONLY low-latency core OpenAI/ChatGPT API hosts (chatgpt.com, openai.com).
+    Off by default: enabled only when you point it at your own ssh host alias with
+    AGENT_LOCAL_PROXY_FAST_SSH_HOST (see detect_fast_lane).
   - Bulk lane  (127.0.0.1:10813): local `naive.exe naive.json`. Carries every
     other host: heavy static/CDN downloads (e.g. persistent.oaistatic.com 446MB
     runtime bundles, raw.githubusercontent.com), AND all Antigravity / Google
     traffic (daily-cloudcode-pa.googleapis.com, generativelanguage.googleapis.com,
-    updates/CDN — deliberately local-first, same upstream exit node as zeus's
-    gemini-naive) AND serves as automatic failover if the zeus SSH tunnel is
-    momentarily reconnecting.
+    updates/CDN — deliberately local-first) AND serves as automatic failover if the
+    optional fast lane is momentarily reconnecting.
   - Both child processes are bound to a single Windows Job Object with
     KILL_ON_JOB_CLOSE so stopping/restarting in PyLot tears down everything
     cleanly with zero orphan processes.
@@ -57,38 +55,45 @@ DASHBOARD_HTML = BASE_DIR / "dashboard.html"
 LISTEN_HOST = "127.0.0.1"
 LISTEN_PORT = 10811
 
-ZEUS_HOST_ALIAS = "zeus"
-ZEUS_REMOTE_PROXY_PORT = 10811
+# Fast lane: optional SSH local-forward to a second proxy host you already own.
+# Inactive unless AGENT_LOCAL_PROXY_FAST_SSH_HOST names an ssh host alias that
+# resolves on this machine; on a plain install we run bulk lane only.
+FAST_SSH_HOST_ENV = "AGENT_LOCAL_PROXY_FAST_SSH_HOST"
+FAST_SSH_REMOTE_PORT_ENV = "AGENT_LOCAL_PROXY_FAST_SSH_REMOTE_PORT"
+FAST_LANE_ENV = "AGENT_LOCAL_PROXY_FAST_LANE"
 FAST_UPSTREAM_HOST = "127.0.0.1"
 FAST_UPSTREAM_PORT = 10812
+FAST_REMOTE_PROXY_PORT = 10811
 
 BULK_UPSTREAM_HOST = "127.0.0.1"
 BULK_UPSTREAM_PORT = 10813
 
-# The fast lane (SSH tunnel to `zeus`) is OPTIONAL and personal: a plain install only
-# needs local naive.exe. It is auto-detected at startup (ssh alias configured + host
-# resolvable) so clones without an ssh `Host zeus` entry never spawn a failing ssh
-# loop. Override with env AGENT_LOCAL_PROXY_FAST_LANE=on|off.
+# The fast lane is OPTIONAL: a plain install only needs local naive.exe. It is
+# auto-detected at startup from AGENT_LOCAL_PROXY_FAST_SSH_HOST plus ssh alias
+# resolution, so installs without such a host never spawn an ssh loop.
 FAST_LANE_ENV = "AGENT_LOCAL_PROXY_FAST_LANE"
-FAST_LANE_ENABLED = True
-FAST_LANE_REASON = "not probed yet"
+FAST_LANE_ENABLED = False
+FAST_LANE_REASON = "no SSH host configured"
 
 
 def detect_fast_lane() -> tuple[bool, str]:
-    """Decide whether the optional zeus SSH fast lane is usable on this machine."""
+    """Decide whether the optional fast-lane SSH forward is usable on this machine."""
     mode = (os.environ.get(FAST_LANE_ENV) or "auto").strip().lower()
     if mode in ("0", "off", "false", "no", "disable", "disabled"):
         return False, f"disabled via {FAST_LANE_ENV}={mode}"
     forced = mode in ("1", "on", "true", "yes", "force", "forced")
     if not forced and mode not in ("", "auto", "detect"):
         return False, f"unrecognized {FAST_LANE_ENV}={mode!r} (use auto|on|off)"
+    ssh_host = (os.environ.get(FAST_SSH_HOST_ENV) or "").strip()
+    if not ssh_host:
+        return False, f"no SSH host configured (set {FAST_SSH_HOST_ENV}=<ssh host alias of your second proxy>)"
     if shutil.which("ssh") is None:
         return False, "no ssh client in PATH"
     if forced:
         return True, f"forced via {FAST_LANE_ENV}={mode}"
     try:
         out = subprocess.run(
-            ["ssh", "-G", ZEUS_HOST_ALIAS],
+            ["ssh", "-G", ssh_host],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -97,21 +102,21 @@ def detect_fast_lane() -> tuple[bool, str]:
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except Exception as exc:
-        return False, f"ssh -G {ZEUS_HOST_ALIAS} failed: {exc}"
+        return False, f"ssh -G {ssh_host} failed: {exc}"
     if out.returncode != 0:
-        return False, f"ssh -G {ZEUS_HOST_ALIAS} exited {out.returncode}"
+        return False, f"ssh -G {ssh_host} exited {out.returncode}"
     hostname = ""
     for line in out.stdout.splitlines():
         if line.lower().startswith("hostname "):
             hostname = line.split(" ", 1)[1].strip()
             break
-    if not hostname or hostname.lower() in (ZEUS_HOST_ALIAS, ""):
-        return False, f"no ssh `Host {ZEUS_HOST_ALIAS}` entry in ssh config"
+    if not hostname or hostname.lower() in (ssh_host.lower(), ""):
+        return False, f"no ssh `Host {ssh_host}` entry in ssh config"
     try:
         socket.gethostbyname(hostname)
     except OSError as exc:
         return False, f"ssh target {hostname!r} does not resolve ({exc})"
-    return True, f"ssh alias {ZEUS_HOST_ALIAS} -> {hostname}"
+    return True, f"ssh host {ssh_host} -> {hostname}"
 
 
 def configure_fast_lane() -> tuple[bool, str]:
@@ -123,22 +128,18 @@ def configure_fast_lane() -> tuple[bool, str]:
         STATE.fast_lane_enabled = enabled
         STATE.fast_lane_reason = reason
         if not enabled:
-            STATE.zeus_running = False
-            STATE.zeus_pid = None
-            STATE.zeus_last_error = None
+            STATE.fast_proc = None
+            STATE.fast_running = False
+            STATE.fast_last_error = None
     return enabled, reason
 
-# Only small, latency-sensitive core API/auth hosts use the fast zeus SSH tunnel.
+# Only small, latency-sensitive core API/auth hosts use the fast lane.
 # Everything else — including ALL Antigravity/Google hosts (local-first by design),
-# persistent.oaistatic.com 446MB runtime, gvt1, github — goes through local
-# naive.exe so zeus's 3 Mbps link stays clean and fast.
+# persistent.oaistatic.com 446MB runtime, gvt1, github — goes through local naive.exe.
 FAST_LANE_SUFFIXES = (
     "chatgpt.com",
     "openai.com",
 )
-
-# Known zeus shared refresh_token SHA256[:8] fingerprint (non-secret) to verify dev has decoupled.
-ZEUS_SHARED_RT_SHA8 = "00ba261f"
 
 PROBE_URL = "https://auth.openai.com/.well-known/openid-configuration"
 # Antigravity Cloud Code backend root: any HTTP status < 500 (normally 404)
@@ -496,13 +497,13 @@ class HubState:
     def __init__(self) -> None:
         self.started_at = now_iso()
         self.started_epoch = time.time()
-        # Fast lane: optional zeus SSH tunnel (auto-detected; off for plain installs)
+        # Fast lane: optional SSH forward to a second proxy (off by default)
         self.fast_lane_enabled: bool = FAST_LANE_ENABLED
         self.fast_lane_reason: str = FAST_LANE_REASON
-        self.zeus_pid: int | None = None
-        self.zeus_running: bool = False
-        self.zeus_restarts: int = 0
-        self.zeus_last_error: str | None = None
+        self.fast_pid: int | None = None
+        self.fast_running: bool = False
+        self.fast_restarts: int = 0
+        self.fast_last_error: str | None = None
         # Bulk lane: local naive.exe
         self.naive_pid: int | None = None
         self.naive_running: bool = False
@@ -642,7 +643,6 @@ def inspect_host_environment() -> dict:
         "exists": False,
         "last_refresh": None,
         "rt_sha8": None,
-        "decoupled_from_zeus": None,
     }
     if auth_path.exists():
         try:
@@ -653,7 +653,6 @@ def inspect_host_environment() -> dict:
                 "exists": True,
                 "last_refresh": raw.get("last_refresh"),
                 "rt_sha8": sha8,
-                "decoupled_from_zeus": (sha8 is not None and sha8.lower() != ZEUS_SHARED_RT_SHA8),
             }
         except Exception:
             auth_info["exists"] = True
@@ -857,7 +856,7 @@ def env_inspector_loop(stop_evt: threading.Event) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Child managers (zeus SSH fast-lane + local naive bulk-lane, shared Job Object)
+# Child managers (optional fast-lane SSH forward + local naive bulk-lane, shared Job Object)
 # ---------------------------------------------------------------------------
 
 
@@ -869,7 +868,7 @@ class UpstreamSupervisor:
     def __init__(self, stop_evt: threading.Event) -> None:
         self.stop_evt = stop_evt
         self.job = create_kill_on_close_job()
-        self.zeus_proc: subprocess.Popen | None = None
+        self.fast_proc: subprocess.Popen | None = None
         self.naive_proc: subprocess.Popen | None = None
 
     def start(self) -> None:
@@ -880,16 +879,18 @@ class UpstreamSupervisor:
 
         enabled, reason = configure_fast_lane()
         if enabled:
-            print(f"[fast-lane] enabled ({reason})", flush=True)
-            threading.Thread(target=self._supervise_zeus_ssh, name="zeus-ssh-supervisor", daemon=True).start()
+            print(f"[fast-lane] enabled: {reason}", flush=True)
+            threading.Thread(target=self._supervise_fast_ssh, name="fast-lane-supervisor", daemon=True).start()
         else:
-            print(f"[fast-lane] disabled ({reason}); every host goes through local naive.exe (:{BULK_UPSTREAM_PORT})", flush=True)
+            print(f"[fast-lane] disabled: {reason}; every host goes through local naive.exe (:{BULK_UPSTREAM_PORT})", flush=True)
         if NAIVE_EXE.exists() and NAIVE_CFG.exists():
             threading.Thread(target=self._supervise_naive, name="naive-supervisor", daemon=True).start()
         else:
             print("[naive] naive.exe or naive.json missing; bulk lane disabled", flush=True)
 
-    def _supervise_zeus_ssh(self) -> None:
+    def _supervise_fast_ssh(self) -> None:
+        ssh_host = (os.environ.get(FAST_SSH_HOST_ENV) or "").strip()
+        remote_port = (os.environ.get(FAST_SSH_REMOTE_PORT_ENV) or str(FAST_REMOTE_PROXY_PORT)).strip() or str(FAST_REMOTE_PROXY_PORT)
         cmd = [
             "ssh",
             "-N",
@@ -898,8 +899,8 @@ class UpstreamSupervisor:
             "-o", "ServerAliveInterval=15",
             "-o", "ServerAliveCountMax=3",
             "-o", "ExitOnForwardFailure=yes",
-            "-L", f"{FAST_UPSTREAM_HOST}:{FAST_UPSTREAM_PORT}:127.0.0.1:{ZEUS_REMOTE_PROXY_PORT}",
-            ZEUS_HOST_ALIAS,
+            "-L", f"{FAST_UPSTREAM_HOST}:{FAST_UPSTREAM_PORT}:127.0.0.1:{remote_port}",
+            ssh_host,
         ]
         backoff = 3.0
         while not self.stop_evt.is_set():
@@ -915,40 +916,40 @@ class UpstreamSupervisor:
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
                 assign_proc_to_job(self.job, proc)
-                self.zeus_proc = proc
+                self.fast_proc = proc
                 launched_at = time.time()
                 with STATE.lock:
-                    STATE.zeus_pid = proc.pid
-                    STATE.zeus_running = True
-                    STATE.zeus_last_error = None
+                    STATE.fast_pid = proc.pid
+                    STATE.fast_running = True
+                    STATE.fast_last_error = None
                 print(
-                    f"[zeus-ssh] started pid={proc.pid} tunnel={FAST_UPSTREAM_HOST}:{FAST_UPSTREAM_PORT} -> {ZEUS_HOST_ALIAS}:127.0.0.1:{ZEUS_REMOTE_PROXY_PORT}",
+                    f"[fast-lane] started pid={proc.pid} tunnel={FAST_UPSTREAM_HOST}:{FAST_UPSTREAM_PORT} -> {ssh_host}:127.0.0.1:{remote_port}",
                     flush=True,
                 )
                 if proc.stdout:
                     for raw_line in proc.stdout:
                         line = sanitize_log_line(raw_line.rstrip())
                         if line:
-                            print(f"[zeus-ssh] {line}", flush=True)
+                            print(f"[fast-lane] {line}", flush=True)
                 rc = proc.wait()
                 with STATE.lock:
-                    STATE.zeus_running = False
-                    STATE.zeus_pid = None
+                    STATE.fast_running = False
+                    STATE.fast_pid = None
                     if not self.stop_evt.is_set():
-                        STATE.zeus_restarts += 1
-                        STATE.zeus_last_error = f"exited with code {rc}"
+                        STATE.fast_restarts += 1
+                        STATE.fast_last_error = f"exited with code {rc}"
                 if not self.stop_evt.is_set():
                     if time.time() - launched_at > 60.0:
                         backoff = 3.0
-                    print(f"[zeus-ssh] exited rc={rc}; reconnecting in {backoff:.0f}s...", flush=True)
+                    print(f"[fast-lane] exited rc={rc}; reconnecting in {backoff:.0f}s...", flush=True)
                     self.stop_evt.wait(backoff)
                     backoff = min(backoff * 2, 30.0)
             except Exception as exc:
                 with STATE.lock:
-                    STATE.zeus_running = False
-                    STATE.zeus_pid = None
-                    STATE.zeus_last_error = str(exc)
-                print(f"[zeus-ssh] spawn error: {exc}; retrying in {backoff:.0f}s...", flush=True)
+                    STATE.fast_running = False
+                    STATE.fast_pid = None
+                    STATE.fast_last_error = str(exc)
+                print(f"[fast-lane] spawn error: {exc}; retrying in {backoff:.0f}s...", flush=True)
                 self.stop_evt.wait(backoff)
                 backoff = min(backoff * 2, 30.0)
 
@@ -996,7 +997,7 @@ class UpstreamSupervisor:
                 self.stop_evt.wait(3.0)
 
     def stop(self) -> None:
-        for proc in (self.zeus_proc, self.naive_proc):
+        for proc in (self.fast_proc, self.naive_proc):
             if proc and proc.poll() is None:
                 try:
                     proc.terminate()
@@ -1027,17 +1028,17 @@ def build_status_payload() -> dict:
                 "hub_pid": os.getpid(),
                 "listen": f"{LISTEN_HOST}:{LISTEN_PORT}",
                 "fast_lane": (
-                    f"{FAST_UPSTREAM_HOST}:{FAST_UPSTREAM_PORT} (zeus SSH -> codex-naive)"
-                    if FAST_LANE_ENABLED else f"disabled ({FAST_LANE_REASON})"
+                    f"{FAST_UPSTREAM_HOST}:{FAST_UPSTREAM_PORT} (ssh {os.environ.get(FAST_SSH_HOST_ENV, '').strip()} -> remote proxy)"
+                    if FAST_LANE_ENABLED else FAST_LANE_REASON
                 ),
                 "bulk_lane": f"{BULK_UPSTREAM_HOST}:{BULK_UPSTREAM_PORT} (local naive.exe)",
                 "upstream_node": STATE.upstream_host,
                 "fast_lane_enabled": STATE.fast_lane_enabled,
                 "fast_lane_reason": STATE.fast_lane_reason,
-                "zeus_running": STATE.zeus_running,
-                "zeus_pid": STATE.zeus_pid,
-                "zeus_restarts": STATE.zeus_restarts,
-                "zeus_last_error": STATE.zeus_last_error,
+                "fast_running": STATE.fast_running,
+                "fast_pid": STATE.fast_pid,
+                "fast_restarts": STATE.fast_restarts,
+                "fast_last_error": STATE.fast_last_error,
                 "naive_running": STATE.naive_running,
                 "naive_pid": STATE.naive_pid,
                 "naive_restarts": STATE.naive_restarts,
@@ -1072,9 +1073,9 @@ async def handle_dashboard_request(method: str, path: str, writer: asyncio.Strea
         except OSError as exc:
             writer.write(make_http_response("500 Internal Server Error", "text/plain; charset=utf-8", str(exc).encode()))
     elif method == "GET" and clean_path == "/healthz":
-        ok = STATE.zeus_running or STATE.naive_running
+        ok = STATE.fast_running or STATE.naive_running
         body = json.dumps(
-            {"ok": ok, "zeus_running": STATE.zeus_running, "naive_running": STATE.naive_running, "time": now_iso()}
+            {"ok": ok, "fast_running": STATE.fast_running, "naive_running": STATE.naive_running, "time": now_iso()}
         ).encode("utf-8")
         writer.write(make_http_response("200 OK" if ok else "503 Service Unavailable", "application/json; charset=utf-8", body))
     elif method == "GET" and clean_path == "/api/status":
@@ -1130,13 +1131,13 @@ async def open_upstream_for_target(target: str, head: bytes) -> tuple[asyncio.St
     prefer_fast = FAST_LANE_ENABLED and should_use_fast_lane(target)
     if prefer_fast:
         candidates = [
-            ("zeus", FAST_UPSTREAM_HOST, FAST_UPSTREAM_PORT),
+            ("fast", FAST_UPSTREAM_HOST, FAST_UPSTREAM_PORT),
             ("local-fallback", BULK_UPSTREAM_HOST, BULK_UPSTREAM_PORT),
         ]
     elif FAST_LANE_ENABLED:
         candidates = [
             ("local", BULK_UPSTREAM_HOST, BULK_UPSTREAM_PORT),
-            ("zeus-fallback", FAST_UPSTREAM_HOST, FAST_UPSTREAM_PORT),
+            ("fast-fallback", FAST_UPSTREAM_HOST, FAST_UPSTREAM_PORT),
         ]
     else:
         # No fast lane on this machine: single candidate, no connection attempt
@@ -1308,7 +1309,7 @@ async def main_async() -> None:
             wait_for_port(FAST_UPSTREAM_HOST, FAST_UPSTREAM_PORT, timeout_s=6.0),
             wait_for_port(BULK_UPSTREAM_HOST, BULK_UPSTREAM_PORT, timeout_s=4.0),
         )
-        print(f"[hub] fast_lane(zeus-ssh:{FAST_UPSTREAM_PORT})={fast_ok} | bulk_lane(local-naive:{BULK_UPSTREAM_PORT})={bulk_ok}", flush=True)
+        print(f"[hub] fast_lane(ssh:{FAST_UPSTREAM_PORT})={fast_ok} | bulk_lane(local-naive:{BULK_UPSTREAM_PORT})={bulk_ok}", flush=True)
     else:
         bulk_ok = await wait_for_port(BULK_UPSTREAM_HOST, BULK_UPSTREAM_PORT, timeout_s=4.0)
         print(f"[hub] fast_lane=disabled ({FAST_LANE_REASON}) | bulk_lane(local-naive:{BULK_UPSTREAM_PORT})={bulk_ok}", flush=True)

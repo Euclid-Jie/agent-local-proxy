@@ -324,7 +324,7 @@
           <div class="check-sub">Codex 跑的 python/IDP/MySQL 不走代理</div>
         </div>
         <div class="check-item">
-          <div class="check-label">凭证与 zeus 隔离 (auth.json)</div>
+          <div class="check-label" id="chk-auth-label">凭证与 zeus 隔离 (auth.json)</div>
           <div class="check-val"><span id="chk-auth">—</span><span id="chk-auth-b" class="badge b-mute">—</span></div>
           <div class="check-sub" id="chk-auth-sub">对比 refresh_token 指纹（不读明文）</div>
         </div>
@@ -439,16 +439,30 @@
       const agcli = (data.clients || {}).antigravity_cli || {};
       const other = (data.clients || {}).other || {};
 
-      document.getElementById('subtitle').textContent =
-        `代理 & 看板 http://${svc.listen} · OpenAI 核心 API → zeus-ssh(:10812) | Antigravity/其它 → local-naive(:10813)`;
-      document.getElementById('zeus-status').textContent =
-        svc.zeus_running ? `运行中 (PID ${svc.zeus_pid}, 重连 ${svc.zeus_restarts})` : `断开 (${svc.zeus_last_error || 'stopped'})`;
+      const fastOn = svc.fast_lane_enabled !== false;
+      document.getElementById('subtitle').textContent = fastOn
+        ? `代理 & 看板 http://${svc.listen} · OpenAI 核心 API → zeus-ssh(:10812) | Antigravity/其它 → local-naive(:10813)`
+        : `代理 & 看板 http://${svc.listen} · 全部流量 → local-naive(:10813)（本机未配置 zeus 隧道）`;
+      document.getElementById('zeus-status').textContent = fastOn
+        ? (svc.zeus_running ? `运行中 (PID ${svc.zeus_pid}, 重连 ${svc.zeus_restarts})` : `断开 (${svc.zeus_last_error || 'stopped'})`)
+        : `未启用 (${svc.fast_lane_reason || 'no ssh Host zeus'})`;
       document.getElementById('naive-status').textContent =
         svc.naive_running ? `运行中 (PID ${svc.naive_pid}, 重启 ${svc.naive_restarts})` : `未运行 (${svc.naive_last_error || 'stopped'})`;
       document.getElementById('uptime').textContent = fmtUptime(svc.uptime_sec);
 
       const overall = document.getElementById('overall-badge');
-      if (!svc.zeus_running && !svc.naive_running) {
+      if (!fastOn && svc.naive_running) {
+        // Plain install: single local lane, zeus absence is expected, not a fault.
+        if ((probe && !probe.ok) || (probeAg && !probeAg.ok)) {
+          setBadge(overall, '上游探针失败', 'b-err');
+        } else if (env.desktop_app_mode === 'direct_warning' || env.antigravity_app_mode === 'direct_warning') {
+          setBadge(overall, '有客户端直连警告', 'b-warn');
+        } else if (probe && probe.ok && probeAg && probeAg.ok) {
+          setBadge(overall, '本机通道正常', 'b-ok');
+        } else {
+          setBadge(overall, '运行中（待探测）', 'b-info');
+        }
+      } else if (!svc.zeus_running && !svc.naive_running) {
         setBadge(overall, '上游全部断开', 'b-err');
       } else if (!svc.zeus_running) {
         setBadge(overall, 'zeus 隧道断开（降级本机）', 'b-warn');
@@ -579,10 +593,17 @@
 
       const auth = env.auth || {};
       const authB = document.getElementById('chk-auth-b');
+      const fastOnAuth = svc.fast_lane_enabled !== false;
+      document.getElementById('chk-auth-label').textContent =
+        fastOnAuth ? '凭证与 zeus 隔离 (auth.json)' : '凭证指纹 (auth.json)';
       if (!auth.exists) {
         document.getElementById('chk-auth').textContent = '未登录';
         setBadge(authB, '待登录', 'b-info');
         document.getElementById('chk-auth-sub').textContent = '请新开终端跑 codex login --device-auth 获取独立会话';
+      } else if (!fastOnAuth) {
+        document.getElementById('chk-auth').textContent = auth.rt_sha8 ? `sha8=${auth.rt_sha8}` : '已存在';
+        setBadge(authB, '本机', 'b-ok');
+        document.getElementById('chk-auth-sub').textContent = `未启用 zeus 隧道，无需隔离比对 · 刷新 ${fmtTime(auth.last_refresh)}`;
       } else if (auth.decoupled_from_zeus === true) {
         document.getElementById('chk-auth').textContent = `sha8=${auth.rt_sha8}`;
         setBadge(authB, '已独立', 'b-ok');

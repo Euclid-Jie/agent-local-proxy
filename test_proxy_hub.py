@@ -1,4 +1,5 @@
 import asyncio
+import os
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -68,3 +69,60 @@ class TunnelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((route, reply), ("local", b""))
         self.assertIsNone(reason)
         proxy.write.assert_not_called()
+
+    async def test_disabled_fast_lane_never_touches_zeus(self):
+        # A plain install has no ssh tunnel: no candidate may point at :10812, so
+        # there is no failed connect (and no ECONNREFUSED) on every OpenAI request.
+        ok = b"HTTP/1.1 200 OK\r\n\r\n"
+        for target, head in [
+            ("api.openai.com:443", b"CONNECT api.openai.com:443 HTTP/1.1\r\n\r\n"),
+            ("example.org:443", b"CONNECT example.org:443 HTTP/1.1\r\n\r\n"),
+        ]:
+            with self.subTest(target=target), \
+                 patch.object(hub, "FAST_LANE_ENABLED", False), \
+                 patch("asyncio.open_connection", return_value=(reader(ok), writer())) as connect:
+                _, _, route, _, _ = await hub.open_upstream_for_target(target, head)
+            self.assertEqual(route, "local")
+            self.assertEqual(connect.call_count, 1)
+            self.assertEqual(connect.call_args.args, (hub.BULK_UPSTREAM_HOST, hub.BULK_UPSTREAM_PORT))
+
+
+class FastLaneDetectionTest(unittest.TestCase):
+    def test_no_ssh_host_entry_disables_fast_lane(self):
+        # `ssh -G zeus` with no config entry echoes hostname back as the alias itself.
+        with patch.dict("os.environ", {}, clear=False), \
+             patch.object(hub.shutil, "which", return_value="ssh"), \
+             patch.object(hub.subprocess, "run", return_value=Mock(returncode=0, stdout="hostname zeus\nuser me\n")):
+            os.environ.pop(hub.FAST_LANE_ENV, None)
+            enabled, reason = hub.detect_fast_lane()
+        self.assertFalse(enabled)
+        self.assertIn("Host zeus", reason)
+
+    def test_unresolvable_ssh_target_disables_fast_lane(self):
+        with patch.dict("os.environ", {}, clear=False), \
+             patch.object(hub.shutil, "which", return_value="ssh"), \
+             patch.object(hub.subprocess, "run", return_value=Mock(returncode=0, stdout="hostname zeus.example.invalid\n")), \
+             patch.object(hub.socket, "gethostbyname", side_effect=OSError("no such host")):
+            os.environ.pop(hub.FAST_LANE_ENV, None)
+            enabled, reason = hub.detect_fast_lane()
+        self.assertFalse(enabled)
+        self.assertIn("does not resolve", reason)
+
+    def test_resolvable_ssh_alias_enables_fast_lane(self):
+        with patch.dict("os.environ", {}, clear=False), \
+             patch.object(hub.shutil, "which", return_value="ssh"), \
+             patch.object(hub.subprocess, "run", return_value=Mock(returncode=0, stdout="hostname 203.0.113.7\n")), \
+             patch.object(hub.socket, "gethostbyname", return_value="203.0.113.7"):
+            os.environ.pop(hub.FAST_LANE_ENV, None)
+            enabled, reason = hub.detect_fast_lane()
+        self.assertTrue(enabled)
+        self.assertIn("203.0.113.7", reason)
+
+    def test_env_override(self):
+        with patch.dict("os.environ", {}, clear=False):
+            os.environ[hub.FAST_LANE_ENV] = "off"
+            enabled, reason = hub.detect_fast_lane()
+            self.assertFalse(enabled)
+            self.assertIn("AGENT_LOCAL_PROXY_FAST_LANE", reason)
+            os.environ[hub.FAST_LANE_ENV] = "on"
+            self.assertTrue(hub.detect_fast_lane()[0])

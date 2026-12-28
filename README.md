@@ -53,7 +53,9 @@ Antigravity IDE ───────────────proxy──► 127.
 | `bin/codex.ps1`, `bin/codex.cmd`, `bin/codex` | Codex CLI 代理包装（置于用户 `PATH` 首位），仅对当次进程注入代理变量，不泄漏到外层终端 |
 | `launch-codex-app.vbs` / `launch-codex-app.ps1` | Codex Desktop App 代理启动器，带 `--proxy-server` 与进程级环境变量拉起应用（快捷方式 `Codex (Proxy).lnk` 指向这里） |
 | `launch-antigravity.vbs` / `launch-antigravity.ps1` | Antigravity IDE 代理启动器：检查 `10811`、若检测到直连旧实例则询问重启，再带 `--proxy-server=http://127.0.0.1:10811` 与进程级 `HTTP_PROXY/HTTPS_PROXY/NO_PROXY` 拉起 `Antigravity.exe`（快捷方式 `Antigravity (Proxy).lnk` 指向这里） |
-| `codex.ico` | 桌面快捷方式图标（不受 MSIX 应用升级路径变化影响） |
+| `codex.ico` | 快捷方式图标（不受 MSIX 应用升级路径变化影响） |
+| `setup-shortcuts.ps1` | 生成 `Codex (Proxy)` / `Antigravity (Proxy)` 快捷方式 + 环境自检（`.lnk` 不入库，克隆后跑一次） |
+| `DEPLOY_WITH_AI.md` | 给 AI 助手读的部署手册：把仓库地址丢给 AI，由它一步步带用户装完 |
 
 ---
 
@@ -73,6 +75,8 @@ Antigravity IDE ───────────────proxy──► 127.
 
 ## 快速开始
 
+> **不想自己按步骤配置？** 把仓库地址 + [`DEPLOY_WITH_AI.md`](DEPLOY_WITH_AI.md) 一起发给你用的 AI，它会按这份面向 AI 的部署手册一步步引导你（含环境勘查、报错处置、验收清单）。
+
 ### 1. 准备上游代理客户端与配置（不入库）
 
 本仓库仅包含代理枢纽与看板代码，**不包含** NaiveProxy 二进制与任何节点凭据，请自行准备：
@@ -89,6 +93,8 @@ Antigravity IDE ───────────────proxy──► 127.
 ```
 
 > 若仅使用本机 `naive.exe` 单通道（未配置可选的远程 SSH 隧道），`proxy_hub.py` 会在隧道不可用时自动回退到本机通道正常运行。
+>
+> 远程低延迟隧道（`Host zeus`）是**可选的个人配置**：启动时会自动探测（ssh 配置文件里有 `Host zeus` 且主机名可解析），探测不到就直接不启动隧道线程、全部流量走本机 `naive.exe`，日志也不会再每 3 秒刷 `[zeus-ssh] ssh: Could not resolve hostname zeus`。需要强制开关时设环境变量 `AGENT_LOCAL_PROXY_FAST_LANE=on` / `off`（默认 `auto`）。看板顶栏会显示「未启用 (原因)」。
 
 ### 2. 启动代理服务（推荐通过 PyLot 托管）
 
@@ -109,12 +115,35 @@ Antigravity IDE ───────────────proxy──► 127.
 
 > 若代理服务未启动，包装脚本与启动器会直接给出明确提示，不会绕过管理器私自拉起隐蔽后台进程。
 
-### 3. 日常使用
+### 3. 生成代理快捷方式（新克隆必做）
+
+快捷方式 `.lnk` **不入库**，克隆后需要自己生成一次，否则开始菜单/桌面找不到 **`Codex (Proxy)`**：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-shortcuts.ps1          # 开始菜单
+powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-shortcuts.ps1 -Desktop # 同时放桌面
+```
+
+脚本会创建 `Codex (Proxy)`（→ `wscript.exe launch-codex-app.vbs`，图标 `codex.ico`）和 `Antigravity (Proxy)`（→ `wscript.exe launch-antigravity.vbs`），并顺带自检：Codex Desktop App 是否安装、`bin/` 是否在用户 `PATH` 首位、有无全局代理变量、`10811` 是否在监听、`naive.exe` / `naive.json` 是否就位。加 `-DryRun` 只看不改。
+
+> 也可以手建：快捷方式 → 目标 `C:\Windows\System32\wscript.exe`，参数 `"<仓库路径>\launch-codex-app.vbs"`，起始位置 = 仓库根目录，图标 `<仓库路径>\codex.ico`。
+
+### 4. 日常使用
 
 - **Codex CLI**：将 `bin/` 加入用户 `PATH` 首位后，在任意新开的 PowerShell / CMD / Git Bash 中直接敲 `codex ...` 即可。
 - **Codex Desktop App**：通过 **`Codex (Proxy)`** 快捷方式打开；若检测到后台已有直连旧实例，会弹窗询问是否一键切到代理模式。
 - **Antigravity IDE**：通过 **`Antigravity (Proxy)`** 快捷方式打开；若检测到已有直连模式的 `Antigravity.exe`，会弹窗询问是否关闭并以代理模式重启。
 - **防子进程串代理**：在 `~/.codex/config.toml` 配置 `[shell_environment_policy] exclude`，确保 Codex 调起的 bash / PowerShell / Python / 内网数据库等子进程一律直连。
+
+### 5. 排错
+
+| 现象 | 处理 |
+|------|------|
+| 开始菜单 / 桌面没有 `Codex (Proxy)` | `.lnk` 不入库，跑一次 `setup-shortcuts.ps1`（见上面第 3 步） |
+| PyLot 日志刷 `[zeus-ssh] ssh: Could not resolve hostname zeus` | 没配也没有必要配远程隧道；拉最新代码后会自动禁用 fast lane，旧版本可设 `AGENT_LOCAL_PROXY_FAST_LANE=off` 或暂时忽略（不影响本机通道） |
+| 双击 `Codex (Proxy)` 弹「10811 未运行」 | 先在 PyLot 启动 `agent-local-proxy` 服务，再看 `http://127.0.0.1:10811/` |
+| 启动器报 `alias not found ... chatgpt-desktop.exe` | 未安装 MSIX 版 Codex Desktop App（`OpenAI.Codex`） |
+| 终端敲 `codex` 没走代理 | `bin/` 未在用户 `PATH` 首位，或当前终端是设置前就开的（重开一个） |
 
 ---
 

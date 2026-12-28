@@ -48,10 +48,14 @@ Browser Dashboard ──────────GET /─────────
 | `bin/codex.ps1`, `bin/codex.cmd`, `bin/codex` | Process-scoped CLI wrappers placed ahead of the real binary in `PATH` |
 | `launch-codex-app.vbs` / `launch-codex-app.ps1` | Scoped Desktop App launcher passing `--proxy-server` and process-only env vars |
 | `codex.ico` | Shortcut icon unaffected by MSIX package version updates |
+| `setup-shortcuts.ps1` | Creates the `Codex (Proxy)` / `Antigravity (Proxy)` shortcuts + runs env checks (`.lnk` files are not tracked; run once per clone) |
+| `DEPLOY_WITH_AI.md` | AI-facing deployment playbook (Chinese): hand the repo URL to your AI assistant and it walks you through the install |
 
 ---
 
 ## Quick Start
+
+> **Prefer not to do it by hand?** Hand the repo URL plus [`DEPLOY_WITH_AI.md`](DEPLOY_WITH_AI.md) to your AI assistant — it is written for the AI to follow step by step (environment probe, error table, acceptance checklist).
 
 ### 1. Provide Local Upstream Binary & Config (Not Tracked in Git)
 
@@ -67,6 +71,8 @@ Browser Dashboard ──────────GET /─────────
 ```
 
 > If you only run local `naive.exe` without an external SSH tunnel, `proxy_hub.py` automatically falls back to the local channel.
+>
+> The remote low-latency tunnel (`Host zeus`) is an **optional, personal** setup: at startup the hub probes for it (an ssh config `Host zeus` entry whose hostname resolves). When absent it never starts the tunnel thread, sends all traffic to local `naive.exe`, and stops spamming `[zeus-ssh] ssh: Could not resolve hostname zeus` every 3s. Force it with `AGENT_LOCAL_PROXY_FAST_LANE=on|off` (default `auto`). The dashboard header shows `未启用 (reason)` in that case.
 
 ### 2. Run the Proxy Hub
 
@@ -74,11 +80,34 @@ Run directly with `python proxy_hub.py`, or register it as a managed Service in 
 
 Open **`http://127.0.0.1:10811/`** to monitor upstream health, per-client traffic, and isolation checks in real time.
 
-### 3. Launch Clients
+### 3. Generate the Proxy Shortcuts (fresh clone)
+
+The `.lnk` files are **not tracked in git**, so a fresh clone has no **`Codex (Proxy)`** shortcut in the Start Menu / Desktop:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-shortcuts.ps1          # Start Menu
+powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-shortcuts.ps1 -Desktop # Start Menu + Desktop
+```
+
+It creates `Codex (Proxy)` (→ `wscript.exe launch-codex-app.vbs`, icon `codex.ico`) and `Antigravity (Proxy)` (→ `wscript.exe launch-antigravity.vbs`), then checks the Codex Desktop App install, `bin/` being first on user `PATH`, global proxy env vars, port `10811`, and `naive.exe` / `naive.json`. Add `-DryRun` to preview.
+
+> Manual equivalent: shortcut target `C:\Windows\System32\wscript.exe`, arguments `"<repo>\launch-codex-app.vbs"`, working dir = repo root, icon `<repo>\codex.ico`.
+
+### 4. Launch Clients
 
 - **CLI**: Prepend `bin/` to your user `PATH` and run `codex ...` from any PowerShell, CMD, or Git Bash window.
 - **Desktop App**: Launch via a shortcut pointing to `launch-codex-app.vbs`.
 - **Prevent child process proxy leaks**: Configure `[shell_environment_policy] exclude` in `~/.codex/config.toml` so subprocesses (bash, PowerShell, Python, local DB clients) stay direct.
+
+### 5. Troubleshooting
+
+| Symptom | Fix |
+|---------|-----|
+| No `Codex (Proxy)` in Start Menu / Desktop | `.lnk` files aren't tracked — run `setup-shortcuts.ps1` (step 3) |
+| Logs repeating `[zeus-ssh] ssh: Could not resolve hostname zeus` | The tunnel is optional and unneeded here; on current code the fast lane is auto-disabled, on older code set `AGENT_LOCAL_PROXY_FAST_LANE=off` or ignore it |
+| `Codex (Proxy)` says `10811` is not running | Start the `agent-local-proxy` service in PyLot first, then check `http://127.0.0.1:10811/` |
+| `alias not found ... chatgpt-desktop.exe` | Codex Desktop App (MSIX `OpenAI.Codex`) is not installed |
+| `codex` in a terminal doesn't use the proxy | `bin/` isn't first in user `PATH`, or the terminal predates the PATH change (open a new one) |
 
 ---
 

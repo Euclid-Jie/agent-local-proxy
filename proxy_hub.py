@@ -1337,6 +1337,17 @@ if __name__ == "__main__":
             sys.stderr.reconfigure(encoding="utf-8", errors="replace")
         except Exception:
             pass
+    # Terminal/PyLot sessions may have started before a setx-style env var was
+    # written to HKCU\Environment; merge it in so a restart picks it up.
+    for _var in (FAST_LANE_ENV, FAST_SSH_HOST_ENV, FAST_SSH_REMOTE_PORT_ENV):
+        if not os.environ.get(_var):
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as _key:
+                    _val, _ = winreg.QueryValueEx(_key, _var)
+                if _val:
+                    os.environ[_var] = str(_val)
+            except OSError:
+                pass
     try:
         asyncio.run(main_async())
     except KeyboardInterrupt:
